@@ -9,9 +9,4 @@ type Config struct {
 	MySQL struct {
 		DataSource string
 	}
-	Redis struct {
-		Host string
-		Type string
-		Pass string
-	}
 }
