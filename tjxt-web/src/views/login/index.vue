@@ -93,6 +93,7 @@ async function handleLogin() {
       password: loginForm.password,
     })
     localStorage.setItem('token', res.token)
+    localStorage.setItem('userInfo', JSON.stringify(res.user))
     ElMessage.success('登录成功')
     router.push('/')
   } catch (err: any) {

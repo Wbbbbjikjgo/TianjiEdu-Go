@@ -31,10 +31,10 @@
     </div>
 
     <!-- 课程列表 -->
-    <div class="course-grid">
+    <div class="course-grid" v-loading="loading">
       <div class="course-card" v-for="course in courseList" :key="course.id">
         <div class="course-cover">
-          <img :src="course.coverUrl || 'https://via.placeholder.com/300x170'" :alt="course.name" />
+          <img :src="course.coverUrl || defaultCover" :alt="course.name" />
           <span v-if="course.free === 1" class="free-badge">免费</span>
         </div>
         <div class="course-info">
@@ -53,7 +53,7 @@
     </div>
 
     <!-- 空状态 -->
-    <el-empty v-if="courseList.length === 0" description="暂无课程" />
+    <el-empty v-if="!loading && courseList.length === 0" description="暂无课程" />
 
     <!-- 分页 -->
     <div class="pagination" v-if="total > pageSize">
@@ -69,54 +69,70 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
+import { getCoursePage, getCategories, type Course, type Category } from '@/api/course'
 
-interface Course {
-  id: number
-  name: string
-  coverUrl: string
-  free: number
-  price: number
-  score: number
-  sectionNum: number
-}
+const route = useRoute()
 
-interface Category {
-  id: number
-  name: string
-}
-
-const keyword = ref('')
+const keyword = ref((route.query.keyword as string) || '')
 const page = ref(1)
 const pageSize = 12
 const total = ref(0)
 const selectedCategory = ref(0)
 const courseList = ref<Course[]>([])
-const categories = ref<Category[]>([
-  { id: 0, name: '全部' },
-  { id: 1, name: '前端开发' },
-  { id: 2, name: '后端开发' },
-  { id: 3, name: '数据库' },
-  { id: 4, name: '人工智能' },
-])
+const categories = ref<Category[]>([{ id: 0, name: '全部' }])
+const loading = ref(false)
+
+const defaultCover = 'data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzAwIiBoZWlnaHQ9IjE3MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMzAwIiBoZWlnaHQ9IjE3MCIgZmlsbD0iI2YwZjJmNSIvPjx0ZXh0IHg9IjUwJSIgeT0iNTAlIiBkb21pbmFudC1iYXNlbGluZT0ibWlkZGxlIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBmb250LWZhbWlseT0ic2Fucy1zZXJpZiIgZm9udC1zaXplPSIxNCIgZmlsbD0iIzkwOTM5OSI+6KGo5a6X5YyFPC90ZXh0Pjwvc3ZnPg=='
 
 onMounted(() => {
+  loadCategories()
   loadCourses()
 })
 
-function loadCourses() {
-  // TODO: 调用后端API获取课程列表
-  // 暂时使用模拟数据
-  courseList.value = [
-    { id: 1, name: 'Java零基础入门到精通', coverUrl: '', free: 0, price: 19900, score: 4.8, sectionNum: 48 },
-    { id: 2, name: 'Go语言微服务实战', coverUrl: '', free: 0, price: 29900, score: 4.9, sectionNum: 36 },
-    { id: 3, name: 'Vue3 + TypeScript前端开发', coverUrl: '', free: 1, price: 0, score: 4.7, sectionNum: 32 },
-    { id: 4, name: 'MySQL数据库优化', coverUrl: '', free: 0, price: 9900, score: 4.6, sectionNum: 24 },
-    { id: 5, name: 'Spring Boot 3实战', coverUrl: '', free: 0, price: 24900, score: 4.8, sectionNum: 42 },
-    { id: 6, name: 'Redis缓存技术', coverUrl: '', free: 1, price: 0, score: 4.5, sectionNum: 18 },
-  ]
-  total.value = courseList.value.length
+watch(() => route.query.keyword, (val) => {
+  if (val) {
+    keyword.value = val as string
+    page.value = 1
+    loadCourses()
+  }
+})
+
+async function loadCourses() {
+  loading.value = true
+  try {
+    const res = await getCoursePage({
+      page: page.value,
+      pageSize,
+      keyword: keyword.value || undefined,
+    })
+    courseList.value = res.list || []
+    total.value = res.total || 0
+  } catch {
+    // 如果 API 失败，使用空列表
+    courseList.value = []
+    total.value = 0
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadCategories() {
+  try {
+    const res = await getCategories()
+    categories.value = [{ id: 0, name: '全部' }, ...res]
+  } catch {
+    // 使用默认分类
+    categories.value = [
+      { id: 0, name: '全部' },
+      { id: 1, name: '前端开发' },
+      { id: 2, name: '后端开发' },
+      { id: 3, name: '数据库' },
+      { id: 4, name: '人工智能' },
+    ]
+  }
 }
 
 function handleSearch() {
@@ -126,6 +142,7 @@ function handleSearch() {
 
 function filterByCategory(catId: number) {
   selectedCategory.value = catId
+  page.value = 1
   loadCourses()
 }
 </script>
@@ -173,6 +190,7 @@ function filterByCategory(catId: number) {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 20px;
+  min-height: 200px;
 }
 
 .course-card {

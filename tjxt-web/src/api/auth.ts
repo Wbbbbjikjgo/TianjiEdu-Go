@@ -7,6 +7,7 @@ export interface LoginParams {
 
 export interface LoginResult {
   token: string
+  user: UserInfo
 }
 
 export interface UserInfo {
@@ -19,12 +20,12 @@ export interface UserInfo {
 
 // 登录
 export function login(data: LoginParams): Promise<LoginResult> {
-  return request.post<LoginResult>('/api/auth/login', data)
+  return request.post<LoginResult>('/auth/login', data)
 }
 
 // 获取当前用户信息
 export function getUserInfo(): Promise<UserInfo> {
-  return request.get<UserInfo>('/api/user/me')
+  return request.get<UserInfo>('/user/me')
 }
 
 // 退出登录

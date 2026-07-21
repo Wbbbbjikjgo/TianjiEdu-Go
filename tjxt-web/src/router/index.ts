@@ -19,12 +19,6 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '首页' },
       },
       {
-        path: 'chat',
-        name: 'Chat',
-        component: () => import('@/views/chat/index.vue'),
-        meta: { title: 'AI对话' },
-      },
-      {
         path: 'course',
         name: 'Course',
         component: () => import('@/views/course/index.vue'),
