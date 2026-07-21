@@ -1,5 +1,5 @@
 Name: user-rpc
-ListenOn: 0.0.0.0:8082
+ListenOn: 0.0.0.0:9082
 Auth:
   AccessSecret: tjxt-go-jwt-secret-2024
   AccessExpire: 86400
