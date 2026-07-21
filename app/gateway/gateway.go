@@ -10,17 +10,18 @@ import (
 
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/logx"
-	"github.com/zeromicro/go-zero/rest"
 )
 
 type GatewayConfig struct {
-	rest.RestConf
-	Auth struct {
-		AccessSecret string
-		AccessExpire int64
-	}
+	Name string
+	Host string
+	Port int
 	Upstream map[string]struct {
 		Target string
+	}
+	Log struct {
+		Mode  string
+		Level string
 	}
 }
 
@@ -60,64 +61,70 @@ func main() {
 			continue
 		}
 		proxies[name] = httputil.NewSingleHostReverseProxy(target)
+		fmt.Printf("已注册服务: %s -> %s\n", name, upstream.Target)
 	}
 
-	server := rest.MustNewServer(c.RestConf)
-	defer server.Stop()
+	mux := http.NewServeMux()
 
-	// 注册路由转发
-	server.AddRoutes([]rest.Route{
-		{
-			Method:  http.MethodGet,
-			Path:    "/health",
-			Handler: func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("OK")) },
-		},
+	// 健康检查
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("OK"))
 	})
 
-	// 注册所有前缀路由
-	addProxyRoutes(server)
+	// 处理所有代理请求
+	mux.HandleFunc("/", handleProxy)
 
+	addr := fmt.Sprintf("%s:%d", c.Host, c.Port)
 	fmt.Printf("网关启动在端口 %d\n", c.Port)
-	server.Start()
+	if err := http.ListenAndServe(addr, corsMiddleware(mux)); err != nil {
+		logx.Errorf("网关启动失败: %v", err)
+	}
 }
 
-func addProxyRoutes(server *rest.Server) {
-	methods := []string{
-		http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete,
-		http.MethodPatch, http.MethodOptions, http.MethodHead,
-	}
-	for prefix := range routeMap {
-		p := prefix
-		for _, method := range methods {
-			m := method
-			server.AddRoute(rest.Route{
-				Method: m,
-				Path:   p + "/:path",
-				Handler: func(w http.ResponseWriter, r *http.Request) {
-					proxyRequest(w, r)
-				},
-			})
+func corsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			origin = "*"
+		}
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, PATCH, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, requestId")
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+		w.Header().Set("Access-Control-Max-Age", "86400")
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func handleProxy(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	fmt.Printf("收到请求: %s %s\n", r.Method, path)
+
+	// 检查是否匹配已知的服务前缀
+	for prefix, serviceName := range routeMap {
+		if strings.HasPrefix(path, prefix+"/") || path == prefix {
+			fmt.Printf("匹配服务: %s -> %s\n", path, serviceName)
+			proxy, ok := proxies[serviceName]
+			if ok {
+				// 去掉前缀，例如 /auth/login -> /login
+				r.URL.Path = strings.TrimPrefix(path, prefix)
+				if r.URL.Path == "" {
+					r.URL.Path = "/"
+				}
+				fmt.Printf("转发到: %s\n", r.URL.Path)
+				proxy.ServeHTTP(w, r)
+				return
+			}
+			fmt.Printf("服务未找到代理: %s\n", serviceName)
 		}
 	}
-}
 
-func proxyRequest(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Path
-	parts := strings.SplitN(path, "/", 3)
-	if len(parts) < 2 {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	prefix := "/" + parts[1]
-	serviceName, ok := routeMap[prefix]
-	if !ok {
-		http.Error(w, "service not found", http.StatusNotFound)
-		return
-	}
-	proxy, ok := proxies[serviceName]
-	if !ok {
-		http.Error(w, "proxy not configured", http.StatusBadGateway)
-		return
-	}
-	proxy.ServeHTTP(w, r)
+	fmt.Printf("未匹配任何服务: %s\n", path)
+	http.Error(w, "service not found", http.StatusNotFound)
 }
