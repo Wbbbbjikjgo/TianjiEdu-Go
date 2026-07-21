@@ -21,6 +21,9 @@ type Config struct {
 		URI string
 		DB  string
 	}
+	MySQL struct {
+		DSN string
+	}
 	Redis struct {
 		Host string
 		Type string

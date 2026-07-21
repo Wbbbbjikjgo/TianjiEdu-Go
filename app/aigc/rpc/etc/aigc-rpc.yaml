@@ -1,0 +1,22 @@
+Name: aigc-rpc
+Host: 0.0.0.0
+Port: 8095
+Timeout: 60000
+
+AI:
+  DashScope:
+    ApiKey: sk-DASHSCOPE_KEY_REDACTED
+    Model: qwen-max
+  DeepSeek:
+    ApiKey: sk-DEEPSEEK_KEY_REDACTED
+    BaseUrl: https://api.deepseek.com
+    Model: deepseek-chat
+
+MongoDB:
+  URI: mongodb://localhost:27017
+  DB: tjxt_aigc
+
+Redis:
+  Host: localhost:6379
+  Type: node
+  Pass: ""

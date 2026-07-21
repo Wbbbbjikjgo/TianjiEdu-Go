@@ -8,6 +8,8 @@ import (
 	"tjxt/app/aigc/api/internal/config"
 	"tjxt/app/aigc/api/internal/handler"
 	"tjxt/app/aigc/api/internal/svc"
+	"tjxt/app/aigc/model"
+	"tjxt/common/core/response"
 
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/rest"
@@ -25,21 +27,47 @@ func main() {
 	defer server.Stop()
 
 	ctx := svc.NewServiceContext(c)
+	chatHandler := handler.NewChatHandler(ctx)
 
 	// 注册路由
 	server.AddRoutes([]rest.Route{
+		// ===== AI对话接口 =====
 		{
 			Method:  http.MethodPost,
 			Path:    "/chat/text",
-			Handler: handler.NewChatHandler(ctx).Chat,
+			Handler: chatHandler.Chat,
 		},
 		{
 			Method:  http.MethodPost,
 			Path:    "/chat/stream",
-			Handler: handler.NewChatHandler(ctx).ChatStream,
+			Handler: chatHandler.ChatStream,
+		},
+		// ===== 会话管理接口 =====
+		{
+			Method:  http.MethodGet,
+			Path:    "/session/list",
+			Handler: chatHandler.SessionList,
+		},
+		{
+			Method:  http.MethodDelete,
+			Path:    "/session/:id",
+			Handler: chatHandler.DeleteSession,
+		},
+		// ===== 热门问题 =====
+		{
+			Method:  http.MethodGet,
+			Path:    "/hot-questions",
+			Handler: getHotQuestions(ctx),
 		},
 	})
 
-	fmt.Printf("AIGC服务启动在端口 %d (Eino + DashScope)\n", c.Port)
+	fmt.Printf("AIGC服务启动在端口 %d (Eino + DashScope + Agent)\n", c.Port)
 	server.Start()
+}
+
+// getHotQuestions 获取热门问题
+func getHotQuestions(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		response.OkWithData(w, r, model.DefaultHotQuestions)
+	}
 }

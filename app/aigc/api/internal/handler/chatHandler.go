@@ -5,17 +5,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"time"
 
 	"tjxt/app/aigc/api/internal/svc"
+	"tjxt/app/aigc/model"
 	"tjxt/common/core/response"
 
-	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 type ChatReq struct {
@@ -31,6 +33,7 @@ func NewChatHandler(svcCtx *svc.ServiceContext) *ChatHandler {
 	return &ChatHandler{svcCtx: svcCtx}
 }
 
+// Chat AI对话（非流式）
 func (h *ChatHandler) Chat(w http.ResponseWriter, r *http.Request) {
 	var req ChatReq
 	if err := httpx.Parse(r, &req); err != nil {
@@ -43,35 +46,38 @@ func (h *ChatHandler) Chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 生成或使用已有会话ID
 	conversationId := req.ConversationId
 	if conversationId == "" {
 		conversationId = uuid.New().String()
 	}
 
-	// 从MongoDB加载历史对话
 	ctx := context.Background()
-	history := h.loadHistory(ctx, conversationId)
 
-	// 构建消息列表
+	// 从Redis加载历史对话
+	history, _ := h.svcCtx.RedisMem.GetMessages(ctx, conversationId)
+
+	// 构建消息
 	messages := make([]*schema.Message, 0, len(history)+1)
 	messages = append(messages, history...)
-	messages = append(messages, &schema.Message{
-		Role:    schema.User,
-		Content: req.Question,
-	})
+	messages = append(messages, schema.UserMessage(req.Question))
 
-	// 调用 Eino ChatModel（DashScope）
+	// 调用ChatModel
 	resp, err := h.svcCtx.ChatModel.Generate(ctx, messages)
 	if err != nil {
 		response.Fail(w, r, "AI对话失败: "+err.Error())
 		return
 	}
 
-	// 保存对话记录到MongoDB
+	// 保存到Redis记忆
+	h.svcCtx.RedisMem.AddMessage(ctx, conversationId, schema.UserMessage(req.Question))
+	h.svcCtx.RedisMem.AddMessage(ctx, conversationId, schema.AssistantMessage(resp.Content, nil))
+
+	// 持久化到MongoDB
 	h.saveChatRecord(ctx, conversationId, req.Question, resp.Content)
 
-	// 返回结果
+	// 更新会话信息
+	h.updateSession(ctx, conversationId, req.Question)
+
 	result := map[string]interface{}{
 		"answer":         resp.Content,
 		"conversationId": conversationId,
@@ -79,6 +85,7 @@ func (h *ChatHandler) Chat(w http.ResponseWriter, r *http.Request) {
 	response.OkWithData(w, r, result)
 }
 
+// ChatStream AI对话（流式SSE）
 func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 	var req ChatReq
 	if err := httpx.Parse(r, &req); err != nil {
@@ -90,26 +97,32 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 
 	conversationId := req.ConversationId
 	if conversationId == "" {
 		conversationId = uuid.New().String()
 	}
 
+	// 发送conversationId
+	idData, _ := json.Marshal(map[string]string{"conversationId": conversationId})
+	fmt.Fprintf(w, "data: %s\n\n", string(idData))
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+
 	ctx := context.Background()
-	history := h.loadHistory(ctx, conversationId)
+	history, _ := h.svcCtx.RedisMem.GetMessages(ctx, conversationId)
 
 	messages := make([]*schema.Message, 0, len(history)+1)
 	messages = append(messages, history...)
-	messages = append(messages, &schema.Message{
-		Role:    schema.User,
-		Content: req.Question,
-	})
+	messages = append(messages, schema.UserMessage(req.Question))
 
 	// 流式调用
 	stream, err := h.svcCtx.ChatModel.Stream(ctx, messages)
 	if err != nil {
-		fmt.Fprintf(w, "data: {\"error\":\"%s\"}\n\n", err.Error())
+		errData, _ := json.Marshal(map[string]string{"error": err.Error()})
+		fmt.Fprintf(w, "data: %s\n\n", string(errData))
 		return
 	}
 	defer stream.Close()
@@ -120,18 +133,83 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			break
 		}
-		fullAnswer += chunk.Content
-		data, _ := json.Marshal(map[string]string{"content": chunk.Content})
-		fmt.Fprintf(w, "data: %s\n\n", string(data))
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
+		if chunk.Content != "" {
+			fullAnswer += chunk.Content
+			data, _ := json.Marshal(map[string]string{"content": chunk.Content})
+			fmt.Fprintf(w, "data: %s\n\n", string(data))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
 		}
 	}
 
-	// 保存完整对话记录
-	h.saveChatRecord(ctx, conversationId, req.Question, fullAnswer)
+	// 保存对话记录
+	if fullAnswer != "" {
+		h.svcCtx.RedisMem.AddMessage(ctx, conversationId, schema.UserMessage(req.Question))
+		h.svcCtx.RedisMem.AddMessage(ctx, conversationId, schema.AssistantMessage(fullAnswer, nil))
+		h.saveChatRecord(ctx, conversationId, req.Question, fullAnswer)
+		h.updateSession(ctx, conversationId, req.Question)
+	}
+
 	fmt.Fprintf(w, "data: [DONE]\n\n")
 }
+
+// SessionList 获取会话列表
+func (h *ChatHandler) SessionList(w http.ResponseWriter, r *http.Request) {
+	ctx := context.Background()
+	collection := h.svcCtx.MongoDB.Collection("sessions")
+
+	// 查询所有会话（按更新时间倒序）
+	opts := options.Find().SetSort(bson.M{"updateTime": -1}).SetLimit(50)
+	cursor, err := collection.Find(ctx, bson.M{}, opts)
+	if err != nil {
+		response.OkWithData(w, r, []interface{}{})
+		return
+	}
+	defer cursor.Close(ctx)
+
+	var sessions []model.Session
+	if err := cursor.All(ctx, &sessions); err != nil {
+		response.OkWithData(w, r, []interface{}{})
+		return
+	}
+
+	if sessions == nil {
+		sessions = []model.Session{}
+	}
+
+	sort.Slice(sessions, func(i, j int) bool {
+		return sessions[i].UpdateTime > sessions[j].UpdateTime
+	})
+
+	response.OkWithData(w, r, sessions)
+}
+
+// DeleteSession 删除会话
+func (h *ChatHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
+	id := httpx.PathVar(r, "id")
+	if id == "" {
+		response.Fail(w, r, "会话ID不能为空")
+		return
+	}
+
+	ctx := context.Background()
+
+	// 删除MongoDB会话记录
+	collection := h.svcCtx.MongoDB.Collection("sessions")
+	collection.DeleteOne(ctx, bson.M{"conversationId": id})
+
+	// 删除聊天记录
+	chatCollection := h.svcCtx.MongoDB.Collection("chat_record")
+	chatCollection.DeleteOne(ctx, bson.M{"conversationId": id})
+
+	// 删除Redis记忆
+	h.svcCtx.RedisMem.ClearMemory(ctx, id)
+
+	response.Ok(w, r)
+}
+
+// ===== 内部方法 =====
 
 // ChatRecord MongoDB文档结构
 type ChatRecord struct {
@@ -140,32 +218,9 @@ type ChatRecord struct {
 	Messages       []string           `bson:"messages"`
 }
 
-func (h *ChatHandler) loadHistory(ctx context.Context, conversationId string) []*schema.Message {
-	collection := h.svcCtx.MongoDB.Collection("chat_record")
-	var record ChatRecord
-	err := collection.FindOne(ctx, bson.M{"conversationId": conversationId}).Decode(&record)
-	if err != nil {
-		return nil
-	}
-
-	messages := make([]*schema.Message, 0, len(record.Messages))
-	for i, msg := range record.Messages {
-		role := schema.User
-		if i%2 == 1 {
-			role = schema.Assistant
-		}
-		messages = append(messages, &schema.Message{
-			Role:    role,
-			Content: msg,
-		})
-	}
-	return messages
-}
-
 func (h *ChatHandler) saveChatRecord(ctx context.Context, conversationId, question, answer string) {
 	collection := h.svcCtx.MongoDB.Collection("chat_record")
 
-	// 尝试更新已有记录
 	filter := bson.M{"conversationId": conversationId}
 	update := bson.M{
 		"$push": bson.M{
@@ -176,7 +231,6 @@ func (h *ChatHandler) saveChatRecord(ctx context.Context, conversationId, questi
 	}
 	result, err := collection.UpdateOne(ctx, filter, update)
 	if err != nil || result.MatchedCount == 0 {
-		// 创建新记录
 		record := ChatRecord{
 			ID:             primitive.NewObjectID(),
 			ConversationId: conversationId,
@@ -186,5 +240,39 @@ func (h *ChatHandler) saveChatRecord(ctx context.Context, conversationId, questi
 	}
 }
 
-// 确保model包被使用（避免import unused错误）
-var _ model.ChatModel
+func (h *ChatHandler) updateSession(ctx context.Context, conversationId, question string) {
+	collection := h.svcCtx.MongoDB.Collection("sessions")
+	now := time.Now().UnixMilli()
+
+	// 截取标题（取前20个字符）
+	title := question
+	if len([]rune(title)) > 20 {
+		title = string([]rune(title)[:20]) + "..."
+	}
+
+	filter := bson.M{"conversationId": conversationId}
+	update := bson.M{
+		"$set": bson.M{
+			"updateTime": now,
+		},
+		"$setOnInsert": bson.M{
+			"conversationId": conversationId,
+			"title":          title,
+			"createTime":     now,
+		},
+	}
+
+	opts := options.Update().SetUpsert(true)
+	result, err := collection.UpdateOne(ctx, filter, update, opts)
+	if err != nil || result.UpsertedCount > 0 {
+		// 新会话
+		session := model.Session{
+			ConversationId: conversationId,
+			Title:          title,
+			CreateTime:     now,
+			UpdateTime:     now,
+		}
+		collection.InsertOne(ctx, session)
+	}
+}
+

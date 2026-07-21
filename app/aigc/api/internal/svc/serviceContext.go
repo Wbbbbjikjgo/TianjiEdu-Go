@@ -4,17 +4,25 @@ import (
 	"context"
 
 	"tjxt/app/aigc/api/internal/config"
+	"tjxt/app/aigc/memory"
+	aigctool "tjxt/app/aigc/tool"
 
 	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino-ext/components/model/dashscope"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
 )
 
 type ServiceContext struct {
 	Config     config.Config
 	MongoDB    *mongo.Database
+	DB         *gorm.DB
 	ChatModel  model.ChatModel
+	RedisMem   *memory.RedisMemory
+	CourseTool tool.InvokableTool
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
@@ -25,7 +33,13 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	}
 	db := mongoClient.Database(c.MongoDB.DB)
 
-	// 初始化 DashScope 模型（Eino框架）
+	// 初始化 MySQL
+	gormDB, err := gorm.Open(mysql.Open(c.MySQL.DSN), &gorm.Config{})
+	if err != nil {
+		panic("MySQL连接失败: " + err.Error())
+	}
+
+	// 初始化 DashScope ChatModel
 	chatModel, err := dashscope.NewChatModel(context.Background(), &dashscope.Config{
 		APIKey: c.AI.DashScope.ApiKey,
 		Model:  c.AI.DashScope.Model,
@@ -34,9 +48,66 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		panic("DashScope初始化失败: " + err.Error())
 	}
 
+	// 初始化 Redis Memory
+	redisMem := memory.NewRedisMemory(&memory.RedisMemoryConfig{
+		Addr:     c.Redis.Host,
+		Password: c.Redis.Pass,
+	})
+
+	// 初始化课程查询工具
+	courseTool := aigctool.NewCourseTool(func(ctx context.Context, params *aigctool.CourseQueryParams) (*aigctool.CourseQueryResult, error) {
+		return queryCoursesFromDB(gormDB, params)
+	})
+
 	return &ServiceContext{
-		Config:    c,
-		MongoDB:   db,
-		ChatModel: chatModel,
+		Config:     c,
+		MongoDB:    db,
+		DB:         gormDB,
+		ChatModel:  chatModel,
+		RedisMem:   redisMem,
+		CourseTool: courseTool,
 	}
+}
+
+// queryCoursesFromDB 从数据库查询课程（供Tool调用）
+func queryCoursesFromDB(db *gorm.DB, params *aigctool.CourseQueryParams) (*aigctool.CourseQueryResult, error) {
+	type Course struct {
+		ID            int64  `gorm:"column:id"`
+		Name          string `gorm:"column:name"`
+		CoverUrl      string `gorm:"column:cover_url"`
+		Price         int    `gorm:"column:price"`
+		Free          int    `gorm:"column:free"`
+		Score         int    `gorm:"column:score"`
+		SectionNum    int    `gorm:"column:section_num"`
+		MediaDuration int    `gorm:"column:media_duration"`
+	}
+
+	query := db.Model(&Course{}).Where("deleted = 0 AND status = 2") // 上架的课程
+	if params.Keyword != "" {
+		query = query.Where("name LIKE ?", "%"+params.Keyword+"%")
+	}
+	if params.Free != nil && *params.Free {
+		query = query.Where("free = 1")
+	}
+
+	var courses []Course
+	query.Limit(params.PageSize).Find(&courses)
+
+	result := &aigctool.CourseQueryResult{
+		Courses: make([]aigctool.CourseInfo, 0, len(courses)),
+		Total:   len(courses),
+	}
+	for _, c := range courses {
+		result.Courses = append(result.Courses, aigctool.CourseInfo{
+			ID:            c.ID,
+			Name:          c.Name,
+			CoverUrl:      c.CoverUrl,
+			Price:         c.Price,
+			Free:          c.Free,
+			Score:         c.Score,
+			SectionNum:    c.SectionNum,
+			MediaDuration: c.MediaDuration,
+		})
+	}
+	return result, nil
 }
