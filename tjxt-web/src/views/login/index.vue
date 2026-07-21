@@ -48,7 +48,7 @@
 
       <div class="login-footer">
         <span class="footer-text">还没有账号？</span>
-        <el-link type="primary" :underline="false">立即注册</el-link>
+        <el-link type="primary" :underline="false" @click="handleRegister">立即注册</el-link>
       </div>
     </div>
   </div>
@@ -100,6 +100,10 @@ async function handleLogin() {
   } finally {
     loading.value = false
   }
+}
+
+function handleRegister() {
+  ElMessage.info('注册功能暂未开放，敬请期待')
 }
 </script>
 
