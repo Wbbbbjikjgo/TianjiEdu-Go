@@ -21,9 +21,4 @@ type Config struct {
 		URI string
 		DB  string
 	}
-	Redis struct {
-		Host string
-		Type string
-		Pass string
-	}
 }
