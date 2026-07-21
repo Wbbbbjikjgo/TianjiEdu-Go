@@ -173,7 +173,7 @@ async function handleSend() {
       // 更新会话列表
       chatStore.loadSessions()
     },
-    (error) => {
+    (_error) => {
       chatStore.appendAssistantContent(msgId, '抱歉，出了点问题，请稍后重试。')
       chatStore.finishAssistantMessage(msgId)
     }
