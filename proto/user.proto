@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package user;
+
+option go_package = "tjxt/rpc/user";
+
+// 用户服务 RPC 接口
+service UserService {
+  // 通过手机号换取用户ID
+  rpc ExchangeUserIdWithPhone(PhoneReq) returns (UserIdResp);
+  // 查询用户详情（登录用）
+  rpc QueryUserDetail(LoginReq) returns (LoginUserResp);
+  // 查询用户类型
+  rpc QueryUserType(UserIdReq) returns (UserTypeResp);
+  // 批量查询用户信息
+  rpc QueryUserByIds(UserIdsReq) returns (UserListResp);
+  // 查询单个用户信息
+  rpc QueryUserById(UserIdReq) returns (UserResp);
+  // 查询教师详情
+  rpc QueryTeacherDetail(UserIdReq) returns (TeacherResp);
+  // 批量查询教师信息
+  rpc QueryTeachersByIds(UserIdsReq) returns (TeacherListResp);
+}
+
+message PhoneReq {
+  string phone = 1;
+}
+
+message UserIdResp {
+  int64 user_id = 1;
+}
+
+message LoginReq {
+  string cell_phone = 1;
+  string password = 2;
+  bool is_staff = 3;
+}
+
+message LoginUserResp {
+  int64 user_id = 1;
+  string username = 2;
+  int32 type = 3;
+  int32 status = 4;
+  string icon = 5;
+  string name = 6;
+}
+
+message UserIdReq {
+  int64 id = 1;
+}
+
+message UserTypeResp {
+  int32 type = 1;
+}
+
+message UserIdsReq {
+  repeated int64 ids = 1;
+}
+
+message UserResp {
+  int64 id = 1;
+  string username = 2;
+  string cell_phone = 3;
+  int32 status = 4;
+  int32 type = 5;
+}
+
+message UserListResp {
+  repeated UserResp users = 1;
+}
+
+message TeacherResp {
+  int64 id = 1;
+  string name = 2;
+  string icon = 3;
+  string intro = 4;
+  string job = 5;
+  int64 user_id = 6;
+}
+
+message TeacherListResp {
+  repeated TeacherResp teachers = 1;
+}

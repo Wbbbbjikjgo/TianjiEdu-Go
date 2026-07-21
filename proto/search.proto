@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package search;
+
+option go_package = "tjxt/rpc/search";
+
+// 搜索服务 RPC 接口
+service SearchService {
+  // 根据课程名称查询课程ID列表
+  rpc QueryCoursesIdByName(KeywordReq) returns (CourseIdListResp);
+}
+
+message KeywordReq {
+  string keyword = 1;
+}
+
+message CourseIdListResp {
+  repeated int64 ids = 1;
+}

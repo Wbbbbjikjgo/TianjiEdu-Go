@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package message;
+
+option go_package = "tjxt/rpc/message";
+
+// 消息/短信服务 RPC 接口
+service MessageService {
+  // 发送短信通知
+  rpc SendSms(SmsReq) returns (SmsResp);
+  // 批量发送短信
+  rpc SendSmsBatch(SmsBatchReq) returns (SmsBatchResp);
+}
+
+message SmsReq {
+  string phone = 1;
+  string template_code = 2;
+  string template_param = 3;  // JSON格式模板参数
+}
+
+message SmsResp {
+  bool success = 1;
+  string message = 2;
+}
+
+message SmsBatchReq {
+  repeated SmsReq messages = 1;
+}
+
+message SmsBatchResp {
+  int32 success_count = 1;
+  int32 fail_count = 2;
+}

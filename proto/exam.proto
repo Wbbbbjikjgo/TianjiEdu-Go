@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package exam;
+
+option go_package = "tjxt/rpc/exam";
+
+// 考试服务 RPC 接口
+service ExamService {
+  // 批量保存题目业务信息
+  rpc SaveQuestionBizInfoBatch(QuestionBizBatchReq) returns (Empty);
+  // 根据业务ID查询题目ID
+  rpc QueryQuestionIdsByBizIds(BizIdsReq) returns (QuestionBizListResp);
+  // 根据业务ID查询题目分数
+  rpc QueryQuestionScoresByBizIds(BizIdsReq) returns (ScoreMapResp);
+  // 根据ID查询题目列表
+  rpc QueryQuestionByIds(QuestionIdsReq) returns (QuestionListResp);
+  // 统计教师出题数量
+  rpc CountSubjectNumOfTeacher(CreaterIdsReq) returns (CountMapResp);
+  // 查询题目分数
+  rpc QueryQuestionScores(QuestionIdsReq) returns (ScoreMapResp);
+}
+
+message Empty {}
+
+message QuestionBizItem {
+  int64 biz_id = 1;
+  int64 question_id = 2;
+}
+
+message QuestionBizBatchReq {
+  repeated QuestionBizItem items = 1;
+}
+
+message BizIdsReq {
+  repeated int64 ids = 1;
+}
+
+message QuestionBizResp {
+  int64 biz_id = 1;
+  int64 question_id = 2;
+}
+
+message QuestionBizListResp {
+  repeated QuestionBizResp items = 1;
+}
+
+message QuestionIdsReq {
+  repeated int64 ids = 1;
+}
+
+message QuestionResp {
+  int64 id = 1;
+  string name = 2;
+  int32 score = 3;
+  int32 type = 4;
+  string answer = 5;
+}
+
+message QuestionListResp {
+  repeated QuestionResp items = 1;
+}
+
+message CreaterIdsReq {
+  repeated int64 ids = 1;
+}
+
+message ScoreMapResp {
+  map<int64, int32> scores = 1;
+}
+
+message CountMapResp {
+  map<int64, int32> counts = 1;
+}

@@ -1,0 +1,30 @@
+Name: aigc-api
+Host: 0.0.0.0
+Port: 8094
+
+Auth:
+  AccessSecret: tjxt-go-jwt-secret-2024
+  AccessExpire: 86400
+
+# AI 模型配置
+AI:
+  DashScope:
+    ApiKey: sk-DASHSCOPE_KEY_REDACTED
+    Model: qwen-max
+  DeepSeek:
+    ApiKey: sk-DEEPSEEK_KEY_REDACTED
+    BaseUrl: https://api.deepseek.com
+    Model: deepseek-chat
+
+# MongoDB（对话记忆）
+MongoDB:
+  URI: mongodb://localhost:27017
+  DB: tj_aigc
+
+Redis:
+  Host: localhost:6379
+  Type: node
+
+Log:
+  Mode: console
+  Level: info

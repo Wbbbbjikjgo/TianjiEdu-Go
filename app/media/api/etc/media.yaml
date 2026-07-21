@@ -1,0 +1,11 @@
+﻿Name: media-api
+Host: 0.0.0.0
+Port: 8090
+
+MySQL:
+  DataSource: root:12345678@tcp(localhost:3306)/tj_media?charset=utf8mb4&parseTime=True&loc=Asia%2FShanghai
+
+Redis:
+  Host: localhost:6379
+  Type: node
+

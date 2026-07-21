@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package trade;
+
+option go_package = "tjxt/rpc/trade";
+
+// 交易服务 RPC 接口
+service TradeService {
+  // 统计课程报名人数
+  rpc CountEnrollNumOfCourse(CourseIdsReq) returns (EnrollNumMapResp);
+  // 统计学生报名课程数
+  rpc CountEnrollCourseOfStudent(StudentIdsReq) returns (EnrollCourseMapResp);
+  // 检查是否已购买课程
+  rpc CheckMyLesson(CourseIdReq) returns (BoolResp);
+  // 获取课程购买信息
+  rpc GetPurchaseInfoOfCourse(CourseIdReq) returns (PurchaseInfoResp);
+  // 预下单
+  rpc PrePlaceOrder(CourseIdsReq) returns (OrderConfirmResp);
+  // 添加课程到购物车
+  rpc AddCourse2Cart(CartAddReq) returns (Empty);
+}
+
+message Empty {}
+
+message CourseIdsReq {
+  repeated int64 course_ids = 1;
+}
+
+message CourseIdReq {
+  int64 id = 1;
+}
+
+message StudentIdsReq {
+  repeated int64 student_ids = 1;
+}
+
+message EnrollNumMapResp {
+  map<int64, int32> enroll_map = 1;
+}
+
+message EnrollCourseMapResp {
+  map<int64, int32> course_map = 1;
+}
+
+message BoolResp {
+  bool value = 1;
+}
+
+message PurchaseInfoResp {
+  int64 course_id = 1;
+  int32 total_bought = 2;
+  bool has_bought = 3;
+}
+
+message OrderConfirmResp {
+  repeated OrderCourseInfo courses = 1;
+  int32 total_price = 2;
+  int32 discount_price = 3;
+  int32 actual_price = 4;
+}
+
+message OrderCourseInfo {
+  int64 course_id = 1;
+  string name = 2;
+  int32 price = 3;
+  string cover_url = 4;
+}
+
+message CartAddReq {
+  int64 course_id = 1;
+  int64 user_id = 2;
+}
