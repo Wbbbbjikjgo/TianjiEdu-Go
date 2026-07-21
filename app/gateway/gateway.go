@@ -46,7 +46,7 @@ var proxies = make(map[string]*httputil.ReverseProxy)
 
 func main() {
 	var configFile string
-	flag.StringVar(&configFile, "f", "etc/gateway.yaml", "config file")
+	flag.StringVar(&configFile, "f", "app/gateway/etc/gateway.yaml", "config file")
 	flag.Parse()
 
 	var c GatewayConfig

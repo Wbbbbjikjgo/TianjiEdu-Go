@@ -15,7 +15,7 @@ import (
 	"google.golang.org/grpc"
 )
 
-var configFile = flag.String("f", "etc/aigc-rpc.yaml", "the config file")
+var configFile = flag.String("f", "app/aigc/rpc/etc/aigc-rpc.yaml", "the config file")
 
 func main() {
 	flag.Parse()

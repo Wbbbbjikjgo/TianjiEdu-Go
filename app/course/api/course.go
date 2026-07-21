@@ -14,7 +14,7 @@ import (
 	"github.com/zeromicro/go-zero/rest"
 )
 
-var configFile = flag.String("f", "etc/course.yaml", "the config file")
+var configFile = flag.String("f", "app/course/api/etc/course.yaml", "the config file")
 
 func main() {
 	flag.Parse()

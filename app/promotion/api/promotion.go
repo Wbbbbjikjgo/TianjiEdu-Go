@@ -22,7 +22,7 @@ type Config struct {
 	}
 }
 
-var configFile = flag.String("f", "etc/promotion.yaml", "the config file")
+var configFile = flag.String("f", "app/promotion/api/etc/promotion.yaml", "the config file")
 
 func main() {
 	flag.Parse()
