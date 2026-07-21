@@ -1,4 +1,4 @@
-﻿Name: search-api
+Name: search-api
 Host: 0.0.0.0
 Port: 8085
 
@@ -8,4 +8,5 @@ MySQL:
 Redis:
   Host: localhost:6379
   Type: node
+  Pass: ""
 

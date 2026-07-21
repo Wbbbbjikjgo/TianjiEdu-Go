@@ -1,4 +1,4 @@
-﻿Name: media-api
+Name: media-api
 Host: 0.0.0.0
 Port: 8090
 
@@ -8,4 +8,5 @@ MySQL:
 Redis:
   Host: localhost:6379
   Type: node
+  Pass: ""
 
