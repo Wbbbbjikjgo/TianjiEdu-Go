@@ -3,13 +3,28 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"time"
 
+	"tjxt/app/auth/api/internal/svc"
 	"tjxt/common/core/response"
 
+	"github.com/golang-jwt/jwt/v4"
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/pathvar"
 	"gorm.io/gorm"
 )
+
+// User 用户表
+type User struct {
+	ID        int64  `gorm:"column:id;primaryKey" json:"id"`
+	Username  string `gorm:"column:username" json:"username"`
+	CellPhone string `gorm:"column:cell_phone" json:"cellPhone"`
+	Password  string `gorm:"column:password" json:"-"`
+	Status    int    `gorm:"column:status" json:"status"`
+	Type      int    `gorm:"column:type" json:"type"`
+}
+
+func (User) TableName() string { return "user" }
 
 // Role 角色表
 type Role struct {
@@ -55,7 +70,7 @@ func ListAllRoles(db *gorm.DB) http.HandlerFunc {
 }
 
 // Login 登录
-func Login(db *gorm.DB) http.HandlerFunc {
+func Login(ctx *svc.ServiceContext, accessSecret string, accessExpire int64) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			CellPhone string `json:"cellPhone"`
@@ -65,6 +80,45 @@ func Login(db *gorm.DB) http.HandlerFunc {
 			response.Fail(w, r, "参数错误")
 			return
 		}
-		response.OkWithData(w, r, map[string]string{"token": "mock-jwt-token"})
+
+		// 查询用户
+		var user User
+		if err := ctx.UserDB.Where("cell_phone = ? AND status = 1", req.CellPhone).First(&user).Error; err != nil {
+			response.Fail(w, r, "手机号或密码错误")
+			return
+		}
+
+		// 验证密码
+		if user.Password != req.Password {
+			response.Fail(w, r, "手机号或密码错误")
+			return
+		}
+
+		// 生成JWT Token
+		now := time.Now().Unix()
+		claims := jwt.MapClaims{
+			"userId": user.ID,
+			"type":   user.Type,
+		}
+		token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+		token.Header["alg"] = "HS256"
+		tokenStr, err := token.SignedString([]byte(accessSecret))
+		if err != nil {
+			response.Fail(w, r, "生成token失败")
+			return
+		}
+
+		_ = now
+		_ = accessExpire
+
+		response.OkWithData(w, r, map[string]interface{}{
+			"token": tokenStr,
+			"user": map[string]interface{}{
+				"id":       user.ID,
+				"username": user.Username,
+				"nickname": user.Username,
+				"cellPhone": user.CellPhone,
+			},
+		})
 	}
 }
