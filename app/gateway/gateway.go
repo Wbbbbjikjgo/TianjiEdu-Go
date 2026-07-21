@@ -82,15 +82,22 @@ func main() {
 }
 
 func addProxyRoutes(server *rest.Server) {
+	methods := []string{
+		http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete,
+		http.MethodPatch, http.MethodOptions, http.MethodHead,
+	}
 	for prefix := range routeMap {
 		p := prefix
-		server.AddRoute(rest.Route{
-			Method: "*",
-			Path:   p + "/:path",
-			Handler: func(w http.ResponseWriter, r *http.Request) {
-				proxyRequest(w, r)
-			},
-		})
+		for _, method := range methods {
+			m := method
+			server.AddRoute(rest.Route{
+				Method: m,
+				Path:   p + "/:path",
+				Handler: func(w http.ResponseWriter, r *http.Request) {
+					proxyRequest(w, r)
+				},
+			})
+		}
 	}
 }
 
