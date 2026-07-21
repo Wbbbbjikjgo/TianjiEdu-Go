@@ -15,6 +15,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
 	"github.com/zeromicro/go-zero/rest/httpx"
+	"github.com/zeromicro/go-zero/rest/pathvar"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -187,7 +188,7 @@ func (h *ChatHandler) SessionList(w http.ResponseWriter, r *http.Request) {
 
 // DeleteSession 删除会话
 func (h *ChatHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
-	id := httpx.PathVar(r, "id")
+	id := pathvar.Vars(r)["id"]
 	if id == "" {
 		response.Fail(w, r, "会话ID不能为空")
 		return

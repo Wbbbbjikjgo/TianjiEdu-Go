@@ -4,20 +4,21 @@ import (
 	"context"
 	"testing"
 
-	"github.com/cloudwego/eino-ext/components/model/dashscope"
+	"github.com/cloudwego/eino-ext/components/model/qwen"
 	"github.com/cloudwego/eino/schema"
 )
 
-// TestDashScopeChat 测试DashScope AI对话（需要API Key）
-func TestDashScopeChat(t *testing.T) {
+// TestQwenChat 测试Qwen AI对话（需要API Key）
+func TestQwenChat(t *testing.T) {
 	apiKey := "sk-DASHSCOPE_KEY_REDACTED"
 
-	chatModel, err := dashscope.NewChatModel(context.Background(), &dashscope.Config{
-		APIKey: apiKey,
-		Model:  "qwen-max",
+	chatModel, err := qwen.NewChatModel(context.Background(), &qwen.ChatModelConfig{
+		APIKey:  apiKey,
+		Model:   "qwen-max",
+		BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
 	})
 	if err != nil {
-		t.Fatalf("DashScope初始化失败: %v", err)
+		t.Fatalf("Qwen初始化失败: %v", err)
 	}
 
 	messages := []*schema.Message{
@@ -35,16 +36,17 @@ func TestDashScopeChat(t *testing.T) {
 	t.Logf("AI回复: %s", resp.Content)
 }
 
-// TestDashScopeStream 测试DashScope流式对话（需要API Key）
-func TestDashScopeStream(t *testing.T) {
+// TestQwenStream 测试Qwen流式对话（需要API Key）
+func TestQwenStream(t *testing.T) {
 	apiKey := "sk-DASHSCOPE_KEY_REDACTED"
 
-	chatModel, err := dashscope.NewChatModel(context.Background(), &dashscope.Config{
-		APIKey: apiKey,
-		Model:  "qwen-max",
+	chatModel, err := qwen.NewChatModel(context.Background(), &qwen.ChatModelConfig{
+		APIKey:  apiKey,
+		Model:   "qwen-max",
+		BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
 	})
 	if err != nil {
-		t.Fatalf("DashScope初始化失败: %v", err)
+		t.Fatalf("Qwen初始化失败: %v", err)
 	}
 
 	messages := []*schema.Message{

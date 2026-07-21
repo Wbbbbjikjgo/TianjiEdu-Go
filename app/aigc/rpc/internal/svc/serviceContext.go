@@ -7,7 +7,7 @@ import (
 	"tjxt/app/aigc/memory"
 
 	"github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino-ext/components/model/dashscope"
+	"github.com/cloudwego/eino-ext/components/model/qwen"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -15,7 +15,7 @@ import (
 type ServiceContext struct {
 	Config     config.Config
 	MongoDB    *mongo.Database
-	ChatModel  model.ChatModel
+	ChatModel  model.ToolCallingChatModel
 	RedisMem   *memory.RedisMemory
 }
 
@@ -27,13 +27,14 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	}
 	db := mongoClient.Database(c.MongoDB.DB)
 
-	// 初始化 DashScope ChatModel
-	chatModel, err := dashscope.NewChatModel(context.Background(), &dashscope.Config{
-		APIKey: c.AI.DashScope.ApiKey,
-		Model:  c.AI.DashScope.Model,
+	// 初始化 Qwen ChatModel（DashScope/通义千问）
+	chatModel, err := qwen.NewChatModel(context.Background(), &qwen.ChatModelConfig{
+		APIKey:  c.AI.DashScope.ApiKey,
+		Model:   c.AI.DashScope.Model,
+		BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
 	})
 	if err != nil {
-		panic("DashScope初始化失败: " + err.Error())
+		panic("Qwen初始化失败: " + err.Error())
 	}
 
 	// 初始化 Redis Memory

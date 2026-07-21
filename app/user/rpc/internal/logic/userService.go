@@ -7,7 +7,8 @@ import (
 	"tjxt/app/user/rpc/internal/model"
 	pb "tjxt/rpc/user"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type UserServiceServer struct {
@@ -36,7 +37,7 @@ func (l *UserServiceServer) QueryUserDetail(ctx context.Context, in *pb.LoginReq
 	var user model.User
 	err := l.svcCtx.DB.Where("cell_phone = ? AND password = ?", in.CellPhone, in.Password).First(&user).Error
 	if err != nil {
-		return nil, logx.NewError("用户不存在或密码错误")
+		return nil, status.Error(codes.Internal, "用户不存在或密码错误")
 	}
 
 	resp := &pb.LoginUserResp{
@@ -71,7 +72,7 @@ func (l *UserServiceServer) QueryUserByIds(ctx context.Context, in *pb.UserIdsRe
 	var users []model.User
 	err := l.svcCtx.DB.Where("id IN ?", in.Ids).Find(&users).Error
 	if err != nil {
-		return nil, logx.NewError("查询失败: " + err.Error())
+		return nil, status.Error(codes.Internal, "查询失败: " + err.Error())
 	}
 
 	resp := &pb.UserListResp{}
@@ -92,7 +93,7 @@ func (l *UserServiceServer) QueryUserById(ctx context.Context, in *pb.UserIdReq)
 	var user model.User
 	err := l.svcCtx.DB.Where("id = ?", in.Id).First(&user).Error
 	if err != nil {
-		return nil, logx.NewError("用户不存在")
+		return nil, status.Error(codes.NotFound, "用户不存在")
 	}
 	return &pb.UserResp{
 		Id:        user.ID,
@@ -108,7 +109,7 @@ func (l *UserServiceServer) QueryTeacherDetail(ctx context.Context, in *pb.UserI
 	var detail model.UserDetail
 	err := l.svcCtx.DB.Where("id = ? AND type = 3", in.Id).First(&detail).Error
 	if err != nil {
-		return nil, logx.NewError("教师不存在")
+		return nil, status.Error(codes.NotFound, "教师不存在")
 	}
 	return &pb.TeacherResp{
 		Id:     detail.ID,
@@ -125,7 +126,7 @@ func (l *UserServiceServer) QueryTeachersByIds(ctx context.Context, in *pb.UserI
 	var details []model.UserDetail
 	err := l.svcCtx.DB.Where("id IN ? AND type = 3", in.Ids).Find(&details).Error
 	if err != nil {
-		return nil, logx.NewError("查询失败: " + err.Error())
+		return nil, status.Error(codes.Internal, "查询失败: " + err.Error())
 	}
 
 	resp := &pb.TeacherListResp{}

@@ -32,7 +32,7 @@ func main() {
 	})
 	defer svr.Stop()
 
-	fmt.Printf("AIGC RPC服务启动在端口 %d\n", c.Port)
-	logx.Infof("AIGC RPC服务启动在端口 %d", c.Port)
+	fmt.Printf("AIGC RPC服务启动在端口 %s\n", c.ListenOn)
+	logx.Infof("AIGC RPC服务启动在端口 %s", c.ListenOn)
 	svr.Start()
 }

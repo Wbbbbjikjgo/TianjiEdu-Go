@@ -9,8 +9,9 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
-	"github.com/zeromicro/go-zero/core/logx"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type AigcServiceServer struct {
@@ -42,7 +43,7 @@ func (l *AigcServiceServer) ChatText(ctx context.Context, in *pb.ChatReq) (*pb.C
 	// 调用ChatModel
 	resp, err := l.svcCtx.ChatModel.Generate(ctx, messages)
 	if err != nil {
-		return nil, logx.NewError("AI对话失败: " + err.Error())
+		return nil, status.Error(codes.Internal, "AI对话失败: " + err.Error())
 	}
 
 	// 保存对话记录

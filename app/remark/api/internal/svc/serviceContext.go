@@ -1,7 +1,7 @@
 ﻿package svc
 
 import (
-	"remark/api/internal/config"
+	"tjxt/app/remark/api/internal/config"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )

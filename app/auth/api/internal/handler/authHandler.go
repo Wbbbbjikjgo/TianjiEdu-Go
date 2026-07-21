@@ -7,6 +7,7 @@ import (
 	"tjxt/common/core/response"
 
 	"github.com/zeromicro/go-zero/rest/httpx"
+	"github.com/zeromicro/go-zero/rest/pathvar"
 	"gorm.io/gorm"
 )
 
@@ -33,7 +34,7 @@ func (Menu) TableName() string { return "menu" }
 // QueryRoleById 根据ID查询角色
 func QueryRoleById(db *gorm.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		idStr := httpx.PathVar(r, "id")
+		idStr := pathvar.Vars(r)["id"]
 		id, _ := strconv.ParseInt(idStr, 10, 64)
 		var role Role
 		if err := db.Where("id = ?", id).First(&role).Error; err != nil {

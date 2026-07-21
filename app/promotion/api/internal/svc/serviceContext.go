@@ -1,7 +1,7 @@
 ﻿package svc
 
 import (
-	"promotion/api/internal/config"
+	"tjxt/app/promotion/api/internal/config"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )

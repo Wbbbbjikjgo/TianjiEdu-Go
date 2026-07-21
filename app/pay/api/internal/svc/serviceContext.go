@@ -1,7 +1,7 @@
 ﻿package svc
 
 import (
-	"pay/api/internal/config"
+	"tjxt/app/pay/api/internal/config"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )

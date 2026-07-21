@@ -5,7 +5,7 @@ import (
 
 	"tjxt/common/core/response"
 
-	"github.com/zeromicro/go-zero/rest/httpx"
+	"github.com/zeromicro/go-zero/rest/pathvar"
 	"gorm.io/gorm"
 )
 
@@ -31,7 +31,7 @@ func UploadFile(db *gorm.DB) http.HandlerFunc {
 // GetFileInfo 获取文件信息
 func GetFileInfo(db *gorm.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		idStr := httpx.PathVar(r, "id")
+		idStr := pathvar.Vars(r)["id"]
 		var file File
 		if err := db.Where("id = ?", idStr).First(&file).Error; err != nil {
 			response.Fail(w, r, "文件不存在")

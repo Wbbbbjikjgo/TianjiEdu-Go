@@ -6,7 +6,7 @@ import (
 
 	"tjxt/common/core/response"
 
-	"github.com/zeromicro/go-zero/rest/httpx"
+	"github.com/zeromicro/go-zero/rest/pathvar"
 	"gorm.io/gorm"
 )
 
@@ -36,7 +36,7 @@ func (SignRecord) TableName() string { return "sign_record" }
 // CountLearningByCourse 统计课程学习人数
 func CountLearningByCourse(db *gorm.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		courseIdStr := httpx.PathVar(r, "courseId")
+		courseIdStr := pathvar.Vars(r)["courseId"]
 		courseId, _ := strconv.ParseInt(courseIdStr, 10, 64)
 		var count int64
 		db.Model(&LearningRecord{}).Where("course_id = ?", courseId).Distinct("user_id").Count(&count)
@@ -47,7 +47,7 @@ func CountLearningByCourse(db *gorm.DB) http.HandlerFunc {
 // QueryLearningRecord 查询学习记录
 func QueryLearningRecord(db *gorm.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		courseIdStr := httpx.PathVar(r, "courseId")
+		courseIdStr := pathvar.Vars(r)["courseId"]
 		courseId, _ := strconv.ParseInt(courseIdStr, 10, 64)
 		userId := r.Context().Value("userId")
 

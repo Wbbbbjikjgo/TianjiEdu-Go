@@ -17,12 +17,12 @@ import (
 type ChatAgent struct {
 	agent  *react.Agent
 	mem    *memory.RedisMemory
-	chatModel model.ChatModel
+	chatModel model.ToolCallingChatModel
 }
 
 // ChatAgentConfig 对话Agent配置
 type ChatAgentConfig struct {
-	ChatModel model.ChatModel
+	ChatModel model.ToolCallingChatModel
 	RedisMem  *memory.RedisMemory
 	Tools     []tool.BaseTool
 }
@@ -55,7 +55,7 @@ func NewChatAgent(ctx context.Context, cfg *ChatAgentConfig) (*ChatAgent, error)
 		ToolsConfig: compose.ToolsNodeConfig{
 			Tools: tools,
 		},
-		MessagesModifier: func(ctx context.Context, msgs []*schema.Message) []*schema.Message {
+		MessageModifier: func(ctx context.Context, msgs []*schema.Message) []*schema.Message {
 			// 插入系统提示
 			sysMsg := schema.SystemMessage(chatSystemPrompt)
 			return append([]*schema.Message{sysMsg}, msgs...)

@@ -9,6 +9,7 @@ import (
 	"tjxt/common/core/response"
 
 	"github.com/zeromicro/go-zero/rest/httpx"
+	"github.com/zeromicro/go-zero/rest/pathvar"
 	"gorm.io/gorm"
 )
 
@@ -33,7 +34,7 @@ type CourseBaseInfoVO struct {
 // GetCourseBaseInfo 获取课程基础信息
 func GetCourseBaseInfo(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		idStr := httpx.PathVar(r, "id")
+		idStr := pathvar.Vars(r)["id"]
 		id, err := strconv.ParseInt(idStr, 10, 64)
 		if err != nil {
 			response.Fail(w, r, "无效的课程ID")
@@ -128,7 +129,7 @@ func DownShelfCourse(svcCtx *svc.ServiceContext) http.HandlerFunc {
 // DeleteCourse 删除课程
 func DeleteCourse(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		idStr := httpx.PathVar(r, "id")
+		idStr := pathvar.Vars(r)["id"]
 		id, err := strconv.ParseInt(idStr, 10, 64)
 		if err != nil {
 			response.Fail(w, r, "无效的课程ID")
@@ -185,7 +186,7 @@ func CheckCourseName(svcCtx *svc.ServiceContext) http.HandlerFunc {
 // GetCourseCatalogs 查询课程目录
 func GetCourseCatalogs(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		idStr := httpx.PathVar(r, "id")
+		idStr := pathvar.Vars(r)["id"]
 		id, err := strconv.ParseInt(idStr, 10, 64)
 		if err != nil {
 			response.Fail(w, r, "无效的课程ID")
@@ -200,7 +201,7 @@ func GetCourseCatalogs(svcCtx *svc.ServiceContext) http.HandlerFunc {
 // GetCourseTeachers 查询课程教师
 func GetCourseTeachers(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		idStr := httpx.PathVar(r, "id")
+		idStr := pathvar.Vars(r)["id"]
 		id, err := strconv.ParseInt(idStr, 10, 64)
 		if err != nil {
 			response.Fail(w, r, "无效的课程ID")
@@ -254,7 +255,7 @@ func AddCategory(svcCtx *svc.ServiceContext) http.HandlerFunc {
 // DeleteCategory 删除分类
 func DeleteCategory(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		idStr := httpx.PathVar(r, "id")
+		idStr := pathvar.Vars(r)["id"]
 		id, err := strconv.ParseInt(idStr, 10, 64)
 		if err != nil {
 			response.Fail(w, r, "无效的分类ID")

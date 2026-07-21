@@ -17,12 +17,12 @@ import (
 type RecommendAgent struct {
 	agent     *react.Agent
 	mem       *memory.RedisMemory
-	chatModel model.ChatModel
+	chatModel model.ToolCallingChatModel
 }
 
 // RecommendAgentConfig 推荐Agent配置
 type RecommendAgentConfig struct {
-	ChatModel    model.ChatModel
+	ChatModel    model.ToolCallingChatModel
 	RedisMem     *memory.RedisMemory
 	CourseTool   tool.BaseTool
 }
@@ -54,7 +54,7 @@ func NewRecommendAgent(ctx context.Context, cfg *RecommendAgentConfig) (*Recomme
 		ToolsConfig: compose.ToolsNodeConfig{
 			Tools: tools,
 		},
-		MessagesModifier: func(ctx context.Context, msgs []*schema.Message) []*schema.Message {
+		MessageModifier: func(ctx context.Context, msgs []*schema.Message) []*schema.Message {
 			sysMsg := schema.SystemMessage(recommendSystemPrompt)
 			return append([]*schema.Message{sysMsg}, msgs...)
 		},

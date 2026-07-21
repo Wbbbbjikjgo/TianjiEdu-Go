@@ -7,6 +7,7 @@ import (
 	"tjxt/common/core/response"
 
 	"github.com/zeromicro/go-zero/rest/httpx"
+	"github.com/zeromicro/go-zero/rest/pathvar"
 	"gorm.io/gorm"
 )
 
@@ -121,7 +122,7 @@ func CountEnrollNum(db *gorm.DB) http.HandlerFunc {
 // CheckMyLesson 检查是否已购买课程
 func CheckMyLesson(db *gorm.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		idStr := httpx.PathVar(r, "id")
+		idStr := pathvar.Vars(r)["id"]
 		courseId, _ := strconv.ParseInt(idStr, 10, 64)
 		userId := r.Context().Value("userId")
 
