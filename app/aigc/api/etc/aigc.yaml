@@ -23,12 +23,13 @@ MongoDB:
 
 # MySQL（课程数据查询）
 MySQL:
-  DSN: root:12345678@tcp(127.0.0.1:3306)/tjxt?charset=utf8mb4&parseTime=True&loc=Local
+  DSN: root:12345678@tcp(127.0.0.1:3306)/tj_user?charset=utf8mb4&parseTime=True&loc=Local
 
 Redis:
   Host: localhost:6379
   Type: node
   Pass: ""
+  Key: aigc-api
 
 Log:
   Mode: console

@@ -9,3 +9,4 @@ Redis:
   Host: localhost:6379
   Type: node
   Pass: ""
+  Key: course

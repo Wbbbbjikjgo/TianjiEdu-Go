@@ -47,6 +47,7 @@ Redis:
   Host: localhost:6379
   Type: node
   Pass: ""
+  Key: gateway
 
 # 日志
 Log:

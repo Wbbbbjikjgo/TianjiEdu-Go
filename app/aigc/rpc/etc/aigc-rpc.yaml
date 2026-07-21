@@ -1,6 +1,5 @@
 Name: aigc-rpc
-Host: 0.0.0.0
-Port: 8095
+ListenOn: 0.0.0.0:9094
 Timeout: 60000
 
 AI:
@@ -20,3 +19,4 @@ Redis:
   Host: localhost:6379
   Type: node
   Pass: ""
+  Key: aigc
