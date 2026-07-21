@@ -7,43 +7,31 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/core/logx"
+
+	"tjxt/pkg/nacos"
 )
 
 type GatewayConfig struct {
-	Name string
-	Host string
-	Port int
-	Upstream map[string]struct {
-		Target string
-	}
-	Log struct {
+	Name     string
+	Host     string
+	Port     int
+	Nacos    nacos.NacosConfig
+	Services map[string]string // serviceName -> routePrefix
+	Log      struct {
 		Mode  string
 		Level string
 	}
 }
 
-// 路由前缀 -> 服务名映射
-var routeMap = map[string]string{
-	"/user":      "UserService",
-	"/course":    "CourseService",
-	"/aigc":      "AigcService",
-	"/search":    "SearchService",
-	"/message":   "MessageService",
-	"/trade":     "TradeService",
-	"/learning":  "LearningService",
-	"/remark":    "RemarkService",
-	"/media":     "MediaService",
-	"/exam":      "ExamService",
-	"/pay":       "PayService",
-	"/promotion": "PromotionService",
-	"/auth":      "AuthService",
-	"/data":      "DataService",
+// dynamicProxyManager 动态代理管理器
+type dynamicProxyManager struct {
+	discovery *nacos.ServiceDiscovery
+	proxies   sync.Map // serviceName -> *httputil.ReverseProxy (cached)
 }
-
-var proxies = make(map[string]*httputil.ReverseProxy)
 
 func main() {
 	var configFile string
@@ -53,15 +41,33 @@ func main() {
 	var c GatewayConfig
 	conf.MustLoad(configFile, &c)
 
-	// 初始化反向代理
-	for name, upstream := range c.Upstream {
-		target, err := url.Parse("http://" + upstream.Target)
-		if err != nil {
-			logx.Errorf("解析上游地址失败: %s, err: %v", upstream.Target, err)
-			continue
-		}
-		proxies[name] = httputil.NewSingleHostReverseProxy(target)
-		fmt.Printf("已注册服务: %s -> %s\n", name, upstream.Target)
+	// 1. 创建 Nacos NamingClient
+	namingClient, err := nacos.NewNamingClient(c.Nacos)
+	if err != nil {
+		logx.Errorf("创建 Nacos 客户端失败: %v", err)
+		panic(fmt.Sprintf("创建 Nacos 客户端失败: %v", err))
+	}
+
+	// 2. 创建服务发现管理器
+	discovery := nacos.NewServiceDiscovery(namingClient, c.Nacos.Group)
+
+	// 3. 订阅所有服务
+	serviceNames := make([]string, 0, len(c.Services))
+	for name := range c.Services {
+		serviceNames = append(serviceNames, name)
+	}
+	if err := discovery.Subscribe(serviceNames); err != nil {
+		logx.Errorf("订阅 Nacos 服务失败: %v", err)
+		panic(fmt.Sprintf("订阅 Nacos 服务失败: %v", err))
+	}
+
+	// 4. 构建动态代理管理器
+	dpm := &dynamicProxyManager{discovery: discovery}
+
+	// 5. 构建路由前缀 -> 服务名映射
+	prefixToService := make(map[string]string)
+	for svcName, prefix := range c.Services {
+		prefixToService[prefix] = svcName
 	}
 
 	mux := http.NewServeMux()
@@ -72,10 +78,12 @@ func main() {
 	})
 
 	// 处理所有代理请求
-	mux.HandleFunc("/", handleProxy)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		handleDynamicProxy(w, r, prefixToService, dpm)
+	})
 
 	addr := fmt.Sprintf("%s:%d", c.Host, c.Port)
-	fmt.Printf("网关启动在端口 %d\n", c.Port)
+	fmt.Printf("网关启动在端口 %d (Nacos 动态路由)\n", c.Port)
 	if err := http.ListenAndServe(addr, corsMiddleware(mux)); err != nil {
 		logx.Errorf("网关启动失败: %v", err)
 	}
@@ -102,26 +110,41 @@ func corsMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-func handleProxy(w http.ResponseWriter, r *http.Request) {
+func handleDynamicProxy(
+	w http.ResponseWriter, r *http.Request,
+	prefixToService map[string]string,
+	dpm *dynamicProxyManager,
+) {
 	path := r.URL.Path
-	fmt.Printf("收到请求: %s %s\n", r.Method, path)
 
-	// 检查是否匹配已知的服务前缀
-	for prefix, serviceName := range routeMap {
+	for prefix, serviceName := range prefixToService {
 		if strings.HasPrefix(path, prefix+"/") || path == prefix {
-			fmt.Printf("匹配服务: %s -> %s\n", path, serviceName)
-			proxy, ok := proxies[serviceName]
-			if ok {
-				// 去掉前缀，例如 /auth/login -> /login
-				r.URL.Path = strings.TrimPrefix(path, prefix)
-				if r.URL.Path == "" {
-					r.URL.Path = "/"
-				}
-				fmt.Printf("转发到: %s\n", r.URL.Path)
-				proxy.ServeHTTP(w, r)
+			// 从 Nacos 获取一个健康实例
+			instance, err := dpm.discovery.GetOneInstance(serviceName)
+			if err != nil || instance == nil {
+				logx.Errorf("服务 %s 无可用实例: %v", serviceName, err)
+				http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			fmt.Printf("服务未找到代理: %s\n", serviceName)
+
+			target := fmt.Sprintf("http://%s:%d", instance.Ip, instance.Port)
+			targetURL, _ := url.Parse(target)
+
+			// 获取或创建代理
+			proxy, _ := dpm.proxies.LoadOrStore(serviceName, httputil.NewSingleHostReverseProxy(targetURL))
+			p := proxy.(*httputil.ReverseProxy)
+
+			// 去掉前缀，例如 /auth/login -> /login
+			r.URL.Path = strings.TrimPrefix(path, prefix)
+			if r.URL.Path == "" {
+				r.URL.Path = "/"
+			}
+			r.URL.Host = targetURL.Host
+			r.Host = targetURL.Host
+
+			fmt.Printf("转发: %s -> %s%s\n", path, target, r.URL.Path)
+			p.ServeHTTP(w, r)
+			return
 		}
 	}
 

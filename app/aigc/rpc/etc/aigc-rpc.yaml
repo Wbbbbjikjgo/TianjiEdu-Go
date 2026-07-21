@@ -20,3 +20,14 @@ Redis:
   Type: node
   Pass: ""
   Key: aigc
+
+Nacos:
+  Host: localhost
+  Port: 8848
+  NamespaceID: ""
+  Group: DEFAULT_GROUP
+  Username: nacos
+  Password: nacos
+  LogDir: /tmp/nacos/log
+  CacheDir: /tmp/nacos/cache
+  LogLevel: info

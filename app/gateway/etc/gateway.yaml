@@ -7,47 +7,34 @@ Auth:
   AccessSecret: tjxt-go-jwt-secret-2024
   AccessExpire: 86400  # 24小时
 
-# 路由转发到各服务
-Upstream:
-  UserService:
-    Target: "localhost:8082"
-  CourseService:
-    Target: "localhost:8083"
-  AigcService:
-    Target: "localhost:8094"
-  SearchService:
-    Target: "localhost:8085"
-  MessageService:
-    Target: "localhost:8086"
-  TradeService:
-    Target: "localhost:8087"
-  LearningService:
-    Target: "localhost:8088"
-  RemarkService:
-    Target: "localhost:8089"
-  MediaService:
-    Target: "localhost:8090"
-  ExamService:
-    Target: "localhost:8091"
-  PayService:
-    Target: "localhost:8092"
-  PromotionService:
-    Target: "localhost:8093"
-  AuthService:
-    Target: "localhost:8095"
-  DataService:
-    Target: "localhost:8096"
+# Nacos 服务注册中心
+Nacos:
+  Host: localhost
+  Port: 8848
+  NamespaceID: ""
+  Group: DEFAULT_GROUP
+  Username: nacos
+  Password: nacos
+  LogDir: /tmp/nacos/log
+  CacheDir: /tmp/nacos/cache
+  LogLevel: info
 
-# MySQL
-MySQL:
-  DataSource: root:12345678@tcp(localhost:3306)/tj_user?charset=utf8mb4&parseTime=True&loc=Asia%2FShanghai
-
-# Redis
-Redis:
-  Host: localhost:6379
-  Type: node
-  Pass: ""
-  Key: gateway
+# 服务名 -> 路由前缀映射（从 Nacos 动态发现实例）
+Services:
+  auth-api: /auth
+  user-api: /user
+  course-api: /course
+  aigc-api: /aigc
+  search-api: /search
+  message-api: /message
+  trade-api: /trade
+  learning-api: /learning
+  remark-api: /remark
+  media-api: /media
+  exam-api: /exam
+  pay-api: /pay
+  promotion-api: /promotion
+  data-api: /data
 
 # 日志
 Log:
