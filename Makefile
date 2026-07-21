@@ -79,9 +79,9 @@ init-all: init-mongo init-es
 # 初始化MongoDB
 init-mongo:
 	@echo "初始化MongoDB..."
-	$(GO) run ./scripts/init_mongodb.go
+	$(GO) run ./scripts/init_mongo/main.go
 
 # 初始化ES索引
 init-es:
 	@echo "初始化ES索引..."
-	$(GO) run ./scripts/init_elasticsearch.go
+	$(GO) run ./scripts/init_es/main.go
