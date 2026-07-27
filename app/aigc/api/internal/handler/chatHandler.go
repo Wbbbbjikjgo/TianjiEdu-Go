@@ -23,7 +23,7 @@ import (
 
 type ChatReq struct {
 	Question       string `json:"question"`
-	ConversationId string `json:"conversationId,omitempty"`
+	ConversationId string `json:"conversationId,optional"`
 }
 
 type ChatHandler struct {
