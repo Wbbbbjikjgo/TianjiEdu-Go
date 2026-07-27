@@ -155,52 +155,15 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ===== 第2步：子Agent ReAct循环（Think→Act→Observe→Retry/Switch） =====
+	// ===== 第2步：子Agent ReAct循环（LLM自主决策→按需加载→生成计划→逐步执行） =====
 	var toolContext string
 
-	// 2a. 读取相关Skill(.md)指导内容
-	skillGuidance := skill.GetManager().GetRelevantContent(req.Question)
-	if skillGuidance != "" {
-		sendEvent("thinking", map[string]string{"step": "skill", "content": "子Agent: 读取相关Skill指导文档..."})
-		toolContext += skillGuidance + "\n"
-	}
+	// ReAct执行器: 子Agent自己决定加载什么skill、调用什么tool
+	executor := skill.NewReActExecutor(h.svcCtx.ChatModel)
+	reactResult := executor.Execute(ctx, req.Question, sendEvent)
 
-	// 2b. 收集候选工具（按优先级）
-	candidateTools := skill.GetToolRegistry().MatchTools(req.Question)
-
-	// 如果路由到了特定Agent但没匹配到工具，使用默认工具
-	if len(candidateTools) == 0 {
-		switch agentType {
-		case agent.AgentTypeCourse:
-			if t, ok := skill.GetToolRegistry().GetTool("course_search"); ok {
-				candidateTools = append(candidateTools, t)
-			}
-		case agent.AgentTypeTrade:
-			if t, ok := skill.GetToolRegistry().GetTool("order_query"); ok {
-				candidateTools = append(candidateTools, t)
-			}
-		case agent.AgentTypeUser:
-			if t, ok := skill.GetToolRegistry().GetTool("user_info"); ok {
-				candidateTools = append(candidateTools, t)
-			}
-		}
-	}
-
-	// 2c. ReAct执行器：思考→执行→观察→重试/换方案
-	if len(candidateTools) > 0 || len(skill.GetMCPRegistry().FindTool(req.Question)) > 0 {
-		executor := skill.NewReActExecutor()
-		reactResult := executor.Execute(ctx, req.Question, candidateTools, sendEvent)
-
-		if reactResult.Success {
-			if reactResult.Result != nil {
-				toolContext += reactResult.Result.Summary + "\n"
-			}
-			if reactResult.MCPResult != nil {
-				toolContext += reactResult.Summary + "\n"
-			}
-		} else if reactResult.Summary != "" {
-			toolContext += reactResult.Summary + "\n"
-		}
+	if reactResult.Context != "" {
+		toolContext = reactResult.Context
 	}
 
 	// ===== 第3步：LLM汇总生成回答（流式） =====

@@ -2,271 +2,335 @@ package skill
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
 // ReAct配置
 const (
-	MaxToolRetries  = 2 // 单个工具最大重试次数
-	MaxToolAttempts = 3 // 最多尝试不同工具数量
+	MaxToolRetries = 2 // 单个工具最大重试次数
+	MaxPlanSteps   = 4 // 计划最多步骤数
 )
-
-// ReActStep ReAct循环中的一步
-type ReActStep struct {
-	Type    string `json:"type"`    // think / act / observe / retry / switch / finish
-	Content string `json:"content"` // 描述
-}
-
-// ReActResult ReAct执行最终结果
-type ReActResult struct {
-	Success    bool          `json:"success"`
-	ToolName   string        `json:"toolName"`
-	Result     *ToolResult   `json:"result"`
-	MCPResult  interface{}   `json:"mcpResult"`
-	Steps      []ReActStep   `json:"steps"`
-	Summary    string        `json:"summary"`
-	Attempts   int           `json:"attempts"`
-}
 
 // EventCallback SSE事件回调
 type EventCallback func(eventType string, data interface{})
 
+// PlanStep 子Agent生成的计划步骤
+type PlanStep struct {
+	Step     int    `json:"step"`     // 步骤序号
+	Action   string `json:"action"`   // 动作: call_tool / call_mcp / read_skill / respond
+	Target   string `json:"target"`   // 目标: 工具名/skill名/mcp工具名
+	Reason   string `json:"reason"`   // 为什么这么做
+	Status   string `json:"status"`   // pending / running / done / failed
+	Result   string `json:"result"`   // 执行结果摘要
+}
+
+// ReActResult ReAct执行最终结果
+type ReActResult struct {
+	Success  bool       `json:"success"`
+	Plan     []PlanStep `json:"plan"`
+	Context  string     `json:"context"` // 所有工具结果汇总（给LLM生成回答）
+	Attempts int        `json:"attempts"`
+}
+
 // ReActExecutor ReAct循环执行器
-// 子Agent用ReAct思想：思考→执行→观察→不对就换→失败就重试
+// 子Agent: 思考→决策→加载→计划→执行→观察→调整
 type ReActExecutor struct {
 	toolRegistry *ToolRegistry
 	mcpRegistry  *MCPRegistry
 	skillManager *Manager
+	chatModel    model.ToolCallingChatModel
 }
 
 // NewReActExecutor 创建ReAct执行器
-func NewReActExecutor() *ReActExecutor {
+func NewReActExecutor(chatModel model.ToolCallingChatModel) *ReActExecutor {
 	return &ReActExecutor{
 		toolRegistry: GetToolRegistry(),
 		mcpRegistry:  GetMCPRegistry(),
 		skillManager: GetManager(),
+		chatModel:    chatModel,
 	}
 }
 
-// Execute 执行ReAct循环
-// question: 用户问题
-// candidateTools: 候选内部工具列表（按优先级排序）
-// sendEvent: SSE事件回调
-func (e *ReActExecutor) Execute(ctx context.Context, question string, candidateTools []*InternalTool, sendEvent EventCallback) *ReActResult {
-	result := &ReActResult{Steps: make([]ReActStep, 0)}
+// Execute 执行ReAct循环（LLM自主决策）
+func (e *ReActExecutor) Execute(ctx context.Context, question string, sendEvent EventCallback) *ReActResult {
+	result := &ReActResult{Plan: make([]PlanStep, 0)}
 
-	// ===== Think: 分析可用方案 =====
-	thinkMsg := fmt.Sprintf("子Agent思考: 分析问题「%s」，找到%d个候选工具", question, len(candidateTools))
+	// ===== 第1步：子Agent思考 - 只看名称列表，决定需要什么 =====
+	sendEvent("thinking", map[string]string{"step": "react_think", "content": "子Agent: 分析任务，决策需要加载什么..."})
 
-	// 检查MCP工具
-	mcpTools := e.mcpRegistry.FindTool(question)
-	if len(mcpTools) > 0 {
-		thinkMsg += fmt.Sprintf("，%d个MCP外部工具", len(mcpTools))
-	}
-	result.Steps = append(result.Steps, ReActStep{Type: "think", Content: thinkMsg})
-	sendEvent("thinking", map[string]string{"step": "react_think", "content": thinkMsg})
+	// 构建可用能力摘要（只给名称+描述，不给全部内容）
+	capabilitySummary := e.buildCapabilitySummary()
 
-	// ===== Act + Observe 循环 =====
-	attempts := 0
-	var lastErr error
-
-	// 尝试内部工具
-	for _, tool := range candidateTools {
-		if attempts >= MaxToolAttempts {
-			break
-		}
-		attempts++
-
-		// Think: 选择当前工具
-		selectMsg := fmt.Sprintf("子Agent决策: 尝试工具 [%s] - %s", tool.Name, tool.Description)
-		result.Steps = append(result.Steps, ReActStep{Type: "think", Content: selectMsg})
-		sendEvent("thinking", map[string]string{"step": "react_select", "content": selectMsg})
-
-		// Act: 执行工具（带重试）
-		toolResult, err := e.executeWithRetry(ctx, tool, question, sendEvent)
-		if err != nil {
-			// Observe: 执行失败
-			lastErr = err
-			observeMsg := fmt.Sprintf("子Agent观察: 工具[%s]执行失败(%v)，尝试下一个方案", tool.Name, err)
-			result.Steps = append(result.Steps, ReActStep{Type: "switch", Content: observeMsg})
-			sendEvent("thinking", map[string]string{"step": "react_switch", "content": observeMsg})
-			continue
-		}
-
-		// Observe: 验证结果是否有效
-		if e.isValidResult(toolResult) {
-			// 成功！
-			result.Success = true
-			result.ToolName = tool.Name
-			result.Result = toolResult
-			result.Summary = toolResult.Summary
-			result.Attempts = attempts
-
-			finishMsg := fmt.Sprintf("子Agent确认: 工具[%s]返回有效结果(%d条数据)，任务完成", tool.Name, toolResult.Count)
-			result.Steps = append(result.Steps, ReActStep{Type: "finish", Content: finishMsg})
-			sendEvent("thinking", map[string]string{"step": "react_done", "content": finishMsg})
-			return result
-		}
-
-		// 结果无效，换方案
-		switchMsg := fmt.Sprintf("子Agent观察: 工具[%s]结果无效(空数据)，切换方案", tool.Name)
-		result.Steps = append(result.Steps, ReActStep{Type: "switch", Content: switchMsg})
-		sendEvent("thinking", map[string]string{"step": "react_switch", "content": switchMsg})
+	// 让LLM决策: 需要什么skill + 什么tool + 执行计划
+	plan, err := e.llmPlan(ctx, question, capabilitySummary)
+	if err != nil {
+		logx.Infof("[ReAct] LLM规划失败: %v, 回退到关键词匹配", err)
+		// 回退: 用关键词匹配工具
+		return e.fallbackExecute(ctx, question, sendEvent)
 	}
 
-	// 尝试MCP外部工具
-	for _, mt := range mcpTools {
-		if attempts >= MaxToolAttempts {
-			break
-		}
-		attempts++
-
-		selectMsg := fmt.Sprintf("子Agent决策: 尝试MCP工具 [%s:%s] - %s", mt.Server, mt.Name, mt.Description)
-		result.Steps = append(result.Steps, ReActStep{Type: "think", Content: selectMsg})
-		sendEvent("thinking", map[string]string{"step": "react_select", "content": selectMsg})
-
-		// Act: 调用MCP工具（带重试）
-		mcpResult, err := e.executeMCPWithRetry(ctx, mt, question, sendEvent)
-		if err != nil {
-			lastErr = err
-			observeMsg := fmt.Sprintf("子Agent观察: MCP工具[%s]调用失败(%v)", mt.Name, err)
-			result.Steps = append(result.Steps, ReActStep{Type: "switch", Content: observeMsg})
-			sendEvent("thinking", map[string]string{"step": "react_switch", "content": observeMsg})
-			continue
-		}
-
-		// 成功
-		result.Success = true
-		result.ToolName = mt.Name
-		result.MCPResult = mcpResult
-		result.Summary = fmt.Sprintf("MCP工具[%s]返回: %v", mt.Name, mcpResult)
-		result.Attempts = attempts
-
-		finishMsg := fmt.Sprintf("子Agent确认: MCP工具[%s]返回有效结果，任务完成", mt.Name)
-		result.Steps = append(result.Steps, ReActStep{Type: "finish", Content: finishMsg})
-		sendEvent("thinking", map[string]string{"step": "react_done", "content": finishMsg})
-		return result
+	// 广播计划给前端
+	for i, step := range plan {
+		sendEvent("thinking", map[string]string{
+			"step":    fmt.Sprintf("plan_%d", i+1),
+			"content": fmt.Sprintf("计划%d: [%s] %s (%s)", step.Step, step.Action, step.Target, step.Reason),
+		})
 	}
 
-	// 所有方案都失败
-	result.Attempts = attempts
-	if lastErr != nil {
-		result.Summary = fmt.Sprintf("所有工具尝试失败(共%d次): %v", attempts, lastErr)
-	} else {
-		result.Summary = "未找到合适的工具处理此问题"
+	// ===== 第2步：按计划逐步执行 =====
+	var toolContext strings.Builder
+
+	for i := range plan {
+		step := &plan[i]
+		step.Status = "running"
+
+		switch step.Action {
+		case "read_skill":
+			// 按需加载Skill（不是全部加载，只加载决策的那个）
+			sendEvent("thinking", map[string]string{"step": "react_load", "content": fmt.Sprintf("子Agent: 加载Skill[%s]...", step.Target)})
+			if s, ok := e.skillManager.Get(step.Target); ok {
+				toolContext.WriteString(fmt.Sprintf("【Skill指导: %s】\n%s\n\n", s.Name, s.Content))
+				step.Status = "done"
+				step.Result = "Skill加载成功"
+			} else {
+				step.Status = "failed"
+				step.Result = "Skill不存在"
+			}
+
+		case "call_tool":
+			// 执行内部工具（带重试）
+			toolResult, err := e.executeToolWithRetry(ctx, step.Target, question, sendEvent)
+			if err != nil {
+				step.Status = "failed"
+				step.Result = err.Error()
+			} else {
+				step.Status = "done"
+				step.Result = toolResult.Summary
+				toolContext.WriteString(toolResult.Summary + "\n")
+			}
+
+		case "call_mcp":
+			// 执行MCP工具（带重试）
+			mcpResult, err := e.executeMCPWithRetry(ctx, step.Target, question, sendEvent)
+			if err != nil {
+				step.Status = "failed"
+				step.Result = err.Error()
+			} else {
+				step.Status = "done"
+				step.Result = fmt.Sprintf("%v", mcpResult)
+				toolContext.WriteString(fmt.Sprintf("MCP[%s]结果: %v\n", step.Target, mcpResult))
+			}
+
+		case "respond":
+			// 直接回答（不需要工具）
+			step.Status = "done"
+			step.Result = "直接基于知识回答"
+		}
+
+		result.Attempts++
 	}
-	result.Steps = append(result.Steps, ReActStep{Type: "finish", Content: "子Agent: 所有方案已尝试完毕"})
+
+	result.Plan = plan
+	result.Context = toolContext.String()
+	result.Success = true
 	return result
 }
 
-// executeWithRetry 执行内部工具（失败重试）
-func (e *ReActExecutor) executeWithRetry(ctx context.Context, tool *InternalTool, question string, sendEvent EventCallback) (*ToolResult, error) {
-	var lastErr error
+// buildCapabilitySummary 构建可用能力摘要（只给LLM看名称+描述，不给全部内容）
+func (e *ReActExecutor) buildCapabilitySummary() string {
+	var sb strings.Builder
 
+	// Skill列表（只有名称+描述）
+	skills := e.skillManager.List()
+	if len(skills) > 0 {
+		sb.WriteString("可用Skill(指令文档):\n")
+		for _, s := range skills {
+			sb.WriteString(fmt.Sprintf("- %s: %s\n", s.Name, s.Description))
+		}
+	}
+
+	// 内部工具列表
+	tools := e.toolRegistry.ListTools()
+	if len(tools) > 0 {
+		sb.WriteString("可用Tool(内部接口):\n")
+		for _, t := range tools {
+			sb.WriteString(fmt.Sprintf("- %s: %s\n", t.Name, t.Description))
+		}
+	}
+
+	// MCP工具列表
+	mcpTools := e.mcpRegistry.GetAllTools()
+	if len(mcpTools) > 0 {
+		sb.WriteString("可用MCP(外部工具):\n")
+		for _, t := range mcpTools {
+			sb.WriteString(fmt.Sprintf("- %s:%s: %s\n", t.Server, t.Name, t.Description))
+		}
+	}
+
+	if sb.Len() == 0 {
+		return "无可用工具"
+	}
+	return sb.String()
+}
+
+// llmPlan 让LLM决策并生成执行计划
+func (e *ReActExecutor) llmPlan(ctx context.Context, question, capabilities string) ([]PlanStep, error) {
+	planPrompt := fmt.Sprintf(`你是一个任务规划器。根据用户问题，决定需要加载什么Skill、调用什么Tool来完成。
+
+%s
+
+用户问题: %s
+
+请返回JSON格式的执行计划（最多%d步），格式:
+[{"step":1,"action":"read_skill/call_tool/call_mcp/respond","target":"名称","reason":"原因"}]
+
+规则:
+- 只选择真正需要的，不要全部加载
+- 如果需要Skill指导，action=read_skill，target=skill名称
+- 如果需要查数据，action=call_tool，target=工具名
+- 如果需要外部服务，action=call_mcp，target=服务器:工具名
+- 如果不需要任何工具就能回答，action=respond，target=direct
+- 只返回JSON数组，不要其他文字`, capabilities, question, MaxPlanSteps)
+
+	messages := []*schema.Message{
+		schema.SystemMessage("你是一个JSON计划生成器，只输出JSON数组。"),
+		schema.UserMessage(planPrompt),
+	}
+
+	resp, err := e.chatModel.Generate(ctx, messages)
+	if err != nil {
+		return nil, err
+	}
+
+	// 解析JSON计划
+	content := resp.Content
+	// 提取JSON部分
+	start := strings.Index(content, "[")
+	end := strings.LastIndex(content, "]")
+	if start < 0 || end < 0 || end <= start {
+		return nil, fmt.Errorf("LLM未返回有效JSON")
+	}
+	jsonStr := content[start : end+1]
+
+	var plan []PlanStep
+	if err := json.Unmarshal([]byte(jsonStr), &plan); err != nil {
+		return nil, fmt.Errorf("解析计划失败: %w", err)
+	}
+
+	// 初始化状态
+	for i := range plan {
+		plan[i].Step = i + 1
+		plan[i].Status = "pending"
+	}
+
+	logx.Infof("[ReAct] LLM生成计划: %d步", len(plan))
+	return plan, nil
+}
+
+// executeToolWithRetry 执行内部工具（失败重试）
+func (e *ReActExecutor) executeToolWithRetry(ctx context.Context, toolName, question string, sendEvent EventCallback) (*ToolResult, error) {
+	tool, ok := e.toolRegistry.GetTool(toolName)
+	if !ok {
+		return nil, fmt.Errorf("工具不存在: %s", toolName)
+	}
+
+	var lastErr error
 	for retry := 0; retry <= MaxToolRetries; retry++ {
 		if retry > 0 {
-			// 重试通知
-			retryMsg := fmt.Sprintf("子Agent重试: 工具[%s]第%d次重试(最多%d次)", tool.Name, retry, MaxToolRetries)
-			sendEvent("thinking", map[string]string{"step": "react_retry", "content": retryMsg})
+			sendEvent("thinking", map[string]string{"step": "react_retry", "content": fmt.Sprintf("子Agent: 工具[%s]第%d次重试", toolName, retry)})
 		}
 
-		// 发送 tool_call 事件
 		sendEvent("tool_call", map[string]interface{}{
-			"tool":   tool.Name,
-			"label":  fmt.Sprintf("调用 %s", tool.Description),
-			"api":    tool.API,
-			"params": map[string]string{"keyword": question},
-			"retry":  retry,
+			"tool": tool.Name, "label": tool.Description,
+			"api": tool.API, "params": map[string]string{"keyword": question}, "retry": retry,
 		})
 
-		// 执行
-		result, err := e.toolRegistry.Execute(ctx, tool.Name, map[string]interface{}{
-			"keyword": question,
-			"userId":  "1",
-		})
-
+		result, err := e.toolRegistry.Execute(ctx, toolName, map[string]interface{}{"keyword": question, "userId": "1"})
 		if err != nil {
 			lastErr = err
-			logx.Infof("[ReAct] 工具%s执行失败(第%d次): %v", tool.Name, retry+1, err)
-
 			sendEvent("tool_result", map[string]interface{}{
-				"tool": tool.Name, "label": tool.Description,
-				"render": "empty", "count": 0,
-				"result": fmt.Sprintf("执行失败(第%d次): %v", retry+1, err),
+				"tool": toolName, "label": tool.Description,
+				"render": "empty", "count": 0, "result": fmt.Sprintf("失败(第%d次): %v", retry+1, err),
 			})
 			continue
 		}
 
-		// 发送 tool_result 事件
 		sendEvent("tool_result", map[string]interface{}{
-			"tool": tool.Name, "label": result.Label,
+			"tool": toolName, "label": result.Label,
 			"render": result.Render, "count": result.Count, "result": result.Data,
 		})
-
 		return result, nil
 	}
-
-	return nil, fmt.Errorf("工具[%s]重试%d次后仍失败: %w", tool.Name, MaxToolRetries, lastErr)
+	return nil, fmt.Errorf("工具[%s]重试%d次后仍失败: %w", toolName, MaxToolRetries, lastErr)
 }
 
 // executeMCPWithRetry 执行MCP工具（失败重试）
-func (e *ReActExecutor) executeMCPWithRetry(ctx context.Context, tool ToolDescription, question string, sendEvent EventCallback) (interface{}, error) {
-	var lastErr error
+func (e *ReActExecutor) executeMCPWithRetry(ctx context.Context, target, question string, sendEvent EventCallback) (interface{}, error) {
+	// target格式: "server:toolName"
+	parts := strings.SplitN(target, ":", 2)
+	if len(parts) != 2 {
+		return nil, fmt.Errorf("MCP目标格式错误: %s (应为 server:tool)", target)
+	}
+	serverName, toolName := parts[0], parts[1]
 
+	var lastErr error
 	for retry := 0; retry <= MaxToolRetries; retry++ {
 		if retry > 0 {
-			retryMsg := fmt.Sprintf("子Agent重试: MCP工具[%s]第%d次重试", tool.Name, retry)
-			sendEvent("thinking", map[string]string{"step": "react_retry", "content": retryMsg})
+			sendEvent("thinking", map[string]string{"step": "react_retry", "content": fmt.Sprintf("子Agent: MCP[%s]第%d次重试", target, retry)})
 		}
 
 		sendEvent("tool_call", map[string]interface{}{
-			"tool":   tool.Name,
-			"label":  fmt.Sprintf("MCP[%s]: %s", tool.Server, tool.Description),
-			"api":    fmt.Sprintf("MCP://%s/%s", tool.Server, tool.Name),
-			"params": map[string]string{"input": question},
-			"retry":  retry,
+			"tool": toolName, "label": fmt.Sprintf("MCP[%s]", serverName),
+			"api": fmt.Sprintf("MCP://%s", target), "params": map[string]string{"input": question}, "retry": retry,
 		})
 
-		result, err := e.mcpRegistry.CallTool(ctx, tool.Server, tool.Name, map[string]interface{}{"input": question})
+		result, err := e.mcpRegistry.CallTool(ctx, serverName, toolName, map[string]interface{}{"input": question})
 		if err != nil {
 			lastErr = err
 			sendEvent("tool_result", map[string]interface{}{
-				"tool": tool.Name, "label": tool.Description,
-				"render": "empty", "count": 0,
-				"result": fmt.Sprintf("MCP调用失败(第%d次): %v", retry+1, err),
+				"tool": toolName, "label": fmt.Sprintf("MCP[%s]", serverName),
+				"render": "empty", "count": 0, "result": fmt.Sprintf("MCP失败(第%d次): %v", retry+1, err),
 			})
 			continue
 		}
 
 		sendEvent("tool_result", map[string]interface{}{
-			"tool": tool.Name, "label": tool.Description,
+			"tool": toolName, "label": fmt.Sprintf("MCP[%s]", serverName),
 			"render": "json", "count": 1, "result": result,
 		})
-
 		return result, nil
 	}
-
-	return nil, fmt.Errorf("MCP工具[%s]重试%d次后仍失败: %w", tool.Name, MaxToolRetries, lastErr)
+	return nil, fmt.Errorf("MCP[%s]重试%d次后仍失败: %w", target, MaxToolRetries, lastErr)
 }
 
-// isValidResult 验证工具结果是否有效
-func (e *ReActExecutor) isValidResult(result *ToolResult) bool {
-	if result == nil {
-		return false
+// fallbackExecute 回退方案：关键词匹配工具执行
+func (e *ReActExecutor) fallbackExecute(ctx context.Context, question string, sendEvent EventCallback) *ReActResult {
+	result := &ReActResult{Plan: make([]PlanStep, 0)}
+	matched := e.toolRegistry.MatchTools(question)
+	if len(matched) == 0 {
+		result.Context = ""
+		return result
 	}
-	// 空结果视为无效（触发换方案）
-	if result.Render == "empty" {
-		return false
+
+	// 只执行第一个匹配的工具
+	tool := matched[0]
+	toolResult, err := e.executeToolWithRetry(ctx, tool.Name, question, sendEvent)
+	if err != nil {
+		result.Context = fmt.Sprintf("工具执行失败: %v", err)
+		return result
 	}
-	if result.Count == 0 && result.Summary == "" {
-		return false
-	}
-	// 检查summary是否包含"未找到"等无效标志
-	if strings.Contains(result.Summary, "未找到") || strings.Contains(result.Summary, "暂无") {
-		return false
-	}
-	return true
+
+	result.Success = true
+	result.Context = toolResult.Summary
+	result.Plan = append(result.Plan, PlanStep{
+		Step: 1, Action: "call_tool", Target: tool.Name,
+		Reason: "关键词匹配", Status: "done", Result: toolResult.Summary,
+	})
+	return result
 }
