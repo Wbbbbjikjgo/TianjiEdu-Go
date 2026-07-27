@@ -1,6 +1,7 @@
 Name: aigc-api
 Host: 0.0.0.0
 Port: 8094
+Timeout: 120000
 
 Auth:
   AccessSecret: tjxt-go-jwt-secret-2024
@@ -23,7 +24,7 @@ MongoDB:
 
 # MySQL（课程数据查询）
 MySQL:
-  DSN: root:12345678@tcp(127.0.0.1:3306)/tj_user?charset=utf8mb4&parseTime=True&loc=Local
+  DSN: root:12345678@tcp(127.0.0.1:3306)/tj_course?charset=utf8mb4&parseTime=True&loc=Local
 
 Redis:
   Host: localhost:6379

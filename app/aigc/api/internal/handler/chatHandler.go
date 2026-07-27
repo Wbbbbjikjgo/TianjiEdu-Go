@@ -8,12 +8,13 @@ import (
 	"sort"
 	"time"
 
+	"tjxt/app/aigc/agent"
 	"tjxt/app/aigc/api/internal/svc"
 	"tjxt/app/aigc/model"
 	"tjxt/common/core/response"
 
-	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
+	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/pathvar"
 	"go.mongodb.org/mongo-driver/bson"
@@ -54,33 +55,19 @@ func (h *ChatHandler) Chat(w http.ResponseWriter, r *http.Request) {
 
 	ctx := context.Background()
 
-	// 从Redis加载历史对话
-	history, _ := h.svcCtx.RedisMem.GetMessages(ctx, conversationId)
-
-	// 构建消息
-	messages := make([]*schema.Message, 0, len(history)+1)
-	messages = append(messages, history...)
-	messages = append(messages, schema.UserMessage(req.Question))
-
-	// 调用ChatModel
-	resp, err := h.svcCtx.ChatModel.Generate(ctx, messages)
+	// 多智能体路由：根据意图分发到对应子智能体（子智能体内部自动管理Redis记忆）
+	answer, err := h.dispatchToAgent(ctx, conversationId, req.Question)
 	if err != nil {
 		response.Fail(w, r, "AI对话失败: "+err.Error())
 		return
 	}
 
-	// 保存到Redis记忆
-	h.svcCtx.RedisMem.AddMessage(ctx, conversationId, schema.UserMessage(req.Question))
-	h.svcCtx.RedisMem.AddMessage(ctx, conversationId, schema.AssistantMessage(resp.Content, nil))
-
-	// 持久化到MongoDB
-	h.saveChatRecord(ctx, conversationId, req.Question, resp.Content)
-
-	// 更新会话信息
+	// 持久化到MongoDB + 更新会话
+	h.saveChatRecord(ctx, conversationId, req.Question, answer)
 	h.updateSession(ctx, conversationId, req.Question)
 
 	result := map[string]interface{}{
-		"answer":         resp.Content,
+		"answer":         answer,
 		"conversationId": conversationId,
 	}
 	response.OkWithData(w, r, result)
@@ -113,41 +100,27 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := context.Background()
-	history, _ := h.svcCtx.RedisMem.GetMessages(ctx, conversationId)
 
-	messages := make([]*schema.Message, 0, len(history)+1)
-	messages = append(messages, history...)
-	messages = append(messages, schema.UserMessage(req.Question))
-
-	// 流式调用
-	stream, err := h.svcCtx.ChatModel.Stream(ctx, messages)
+	// 多智能体流式路由：分发到对应子智能体（子智能体内部自动管理Redis记忆）
+	streamCh, err := h.dispatchToAgentStream(ctx, conversationId, req.Question)
 	if err != nil {
 		errData, _ := json.Marshal(map[string]string{"error": err.Error()})
 		fmt.Fprintf(w, "data: %s\n\n", string(errData))
 		return
 	}
-	defer stream.Close()
 
 	var fullAnswer string
-	for {
-		chunk, err := stream.Recv()
-		if err != nil {
-			break
-		}
-		if chunk.Content != "" {
-			fullAnswer += chunk.Content
-			data, _ := json.Marshal(map[string]string{"content": chunk.Content})
-			fmt.Fprintf(w, "data: %s\n\n", string(data))
-			if f, ok := w.(http.Flusher); ok {
-				f.Flush()
-			}
+	for chunk := range streamCh {
+		fullAnswer += chunk
+		data, _ := json.Marshal(map[string]string{"content": chunk})
+		fmt.Fprintf(w, "data: %s\n\n", string(data))
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
 		}
 	}
 
-	// 保存对话记录
+	// 持久化到MongoDB + 更新会话（子智能体已保存Redis记忆）
 	if fullAnswer != "" {
-		h.svcCtx.RedisMem.AddMessage(ctx, conversationId, schema.UserMessage(req.Question))
-		h.svcCtx.RedisMem.AddMessage(ctx, conversationId, schema.AssistantMessage(fullAnswer, nil))
 		h.saveChatRecord(ctx, conversationId, req.Question, fullAnswer)
 		h.updateSession(ctx, conversationId, req.Question)
 	}
@@ -208,6 +181,36 @@ func (h *ChatHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
 	h.svcCtx.RedisMem.ClearMemory(ctx, id)
 
 	response.Ok(w, r)
+}
+
+// ===== 多智能体路由 =====
+
+// dispatchToAgent 路由到对应子智能体（非流式）
+func (h *ChatHandler) dispatchToAgent(ctx context.Context, conversationId, question string) (string, error) {
+	agentType := agent.QuickRoute(question)
+	logx.Infof("多智能体路由: %q -> %s", question, agentType)
+	switch agentType {
+	case agent.AgentTypeRecommend:
+		return h.svcCtx.RecommendAgent.Recommend(ctx, conversationId, question)
+	case agent.AgentTypeBuy:
+		return h.svcCtx.BuyAgent.BuyChat(ctx, conversationId, question)
+	default:
+		return h.svcCtx.ChatAgent.Chat(ctx, conversationId, question)
+	}
+}
+
+// dispatchToAgentStream 路由到对应子智能体（流式）
+func (h *ChatHandler) dispatchToAgentStream(ctx context.Context, conversationId, question string) (<-chan string, error) {
+	agentType := agent.QuickRoute(question)
+	logx.Infof("多智能体流式路由: %q -> %s", question, agentType)
+	switch agentType {
+	case agent.AgentTypeRecommend:
+		return h.svcCtx.RecommendAgent.RecommendStream(ctx, conversationId, question)
+	case agent.AgentTypeBuy:
+		return h.svcCtx.BuyAgent.BuyChatStream(ctx, conversationId, question)
+	default:
+		return h.svcCtx.ChatAgent.ChatStream(ctx, conversationId, question)
+	}
 }
 
 // ===== 内部方法 =====

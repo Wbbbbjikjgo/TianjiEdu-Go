@@ -3,6 +3,7 @@ package svc
 import (
 	"context"
 
+	"tjxt/app/aigc/agent"
 	"tjxt/app/aigc/api/internal/config"
 	"tjxt/app/aigc/memory"
 	aigctool "tjxt/app/aigc/tool"
@@ -10,6 +11,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino-ext/components/model/qwen"
+	"github.com/zeromicro/go-zero/core/logx"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"gorm.io/driver/mysql"
@@ -23,6 +25,11 @@ type ServiceContext struct {
 	ChatModel  model.ToolCallingChatModel
 	RedisMem   *memory.RedisMemory
 	CourseTool tool.InvokableTool
+	// 多智能体
+	RouteAgent     *agent.RouteAgent
+	ChatAgent      *agent.ChatAgent
+	RecommendAgent *agent.RecommendAgent
+	BuyAgent       *agent.BuyAgent
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
@@ -60,13 +67,51 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		return queryCoursesFromDB(gormDB, params)
 	})
 
-	return &ServiceContext{
-		Config:     c,
-		MongoDB:    db,
-		DB:         gormDB,
+	// ===== 初始化多智能体 =====
+	// 路由Agent：根据用户意图分发到对应子智能体
+	routeAgent := agent.NewRouteAgent(chatModel)
+
+	// 通用对话Agent（携带课程查询工具）
+	chatAgent, err := agent.NewChatAgent(context.Background(), &agent.ChatAgentConfig{
+		ChatModel: chatModel,
+		RedisMem:  redisMem,
+		Tools:     []tool.BaseTool{courseTool},
+	})
+	if err != nil {
+		logx.Errorf("创建ChatAgent失败: %v", err)
+	}
+
+	// 课程推荐Agent
+	recommendAgent, err := agent.NewRecommendAgent(context.Background(), &agent.RecommendAgentConfig{
 		ChatModel:  chatModel,
 		RedisMem:   redisMem,
 		CourseTool: courseTool,
+	})
+	if err != nil {
+		logx.Errorf("创建RecommendAgent失败: %v", err)
+	}
+
+	// 购买引导Agent
+	buyAgent, err := agent.NewBuyAgent(context.Background(), &agent.BuyAgentConfig{
+		ChatModel:  chatModel,
+		RedisMem:   redisMem,
+		CourseTool: courseTool,
+	})
+	if err != nil {
+		logx.Errorf("创建BuyAgent失败: %v", err)
+	}
+
+	return &ServiceContext{
+		Config:         c,
+		MongoDB:        db,
+		DB:             gormDB,
+		ChatModel:      chatModel,
+		RedisMem:       redisMem,
+		CourseTool:     courseTool,
+		RouteAgent:     routeAgent,
+		ChatAgent:      chatAgent,
+		RecommendAgent: recommendAgent,
+		BuyAgent:       buyAgent,
 	}
 }
 
@@ -83,7 +128,7 @@ func queryCoursesFromDB(db *gorm.DB, params *aigctool.CourseQueryParams) (*aigct
 		MediaDuration int    `gorm:"column:media_duration"`
 	}
 
-	query := db.Model(&Course{}).Where("deleted = 0 AND status = 2") // 上架的课程
+	query := db.Table("course").Where("deleted = 0 AND status = 2") // 上架的课程
 	if params.Keyword != "" {
 		query = query.Where("name LIKE ?", "%"+params.Keyword+"%")
 	}
