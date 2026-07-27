@@ -155,7 +155,7 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ===== 第2步：子Agent自主决策（读取Skill指导 + 选择Tool执行） =====
+	// ===== 第2步：子Agent ReAct循环（Think→Act→Observe→Retry/Switch） =====
 	var toolContext string
 
 	// 2a. 读取相关Skill(.md)指导内容
@@ -165,80 +165,42 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		toolContext += skillGuidance + "\n"
 	}
 
-	// 2b. 子Agent选择并执行内部工具
-	matchedTools := skill.GetToolRegistry().MatchTools(req.Question)
+	// 2b. 收集候选工具（按优先级）
+	candidateTools := skill.GetToolRegistry().MatchTools(req.Question)
 
 	// 如果路由到了特定Agent但没匹配到工具，使用默认工具
-	if len(matchedTools) == 0 {
+	if len(candidateTools) == 0 {
 		switch agentType {
 		case agent.AgentTypeCourse:
 			if t, ok := skill.GetToolRegistry().GetTool("course_search"); ok {
-				matchedTools = append(matchedTools, t)
+				candidateTools = append(candidateTools, t)
 			}
 		case agent.AgentTypeTrade:
 			if t, ok := skill.GetToolRegistry().GetTool("order_query"); ok {
-				matchedTools = append(matchedTools, t)
+				candidateTools = append(candidateTools, t)
 			}
 		case agent.AgentTypeUser:
 			if t, ok := skill.GetToolRegistry().GetTool("user_info"); ok {
-				matchedTools = append(matchedTools, t)
+				candidateTools = append(candidateTools, t)
 			}
 		}
 	}
 
-	// 2c. 检查是否有匹配的MCP外部工具
-	mcpTools := skill.GetMCPRegistry().FindTool(req.Question)
+	// 2c. ReAct执行器：思考→执行→观察→重试/换方案
+	if len(candidateTools) > 0 || len(skill.GetMCPRegistry().FindTool(req.Question)) > 0 {
+		executor := skill.NewReActExecutor()
+		reactResult := executor.Execute(ctx, req.Question, candidateTools, sendEvent)
 
-	// 执行内部工具（最多3个）
-	if len(matchedTools) > 3 {
-		matchedTools = matchedTools[:3]
-	}
-	for _, tool := range matchedTools {
-		sendEvent("tool_call", map[string]interface{}{
-			"tool":   tool.Name,
-			"label":  fmt.Sprintf("%s: %s", agentType, tool.Description),
-			"api":    tool.API,
-			"params": map[string]string{"keyword": req.Question},
-		})
-
-		result, err := skill.GetToolRegistry().Execute(ctx, tool.Name, map[string]interface{}{"keyword": req.Question, "userId": "1"})
-		if err != nil {
-			sendEvent("tool_result", map[string]interface{}{
-				"tool": tool.Name, "label": tool.Description,
-				"render": "empty", "count": 0, "result": "执行失败: " + err.Error(),
-			})
-			continue
+		if reactResult.Success {
+			if reactResult.Result != nil {
+				toolContext += reactResult.Result.Summary + "\n"
+			}
+			if reactResult.MCPResult != nil {
+				toolContext += reactResult.Summary + "\n"
+			}
+		} else if reactResult.Summary != "" {
+			toolContext += reactResult.Summary + "\n"
 		}
-
-		sendEvent("tool_result", map[string]interface{}{
-			"tool": tool.Name, "label": result.Label,
-			"render": result.Render, "count": result.Count, "result": result.Data,
-		})
-		toolContext += result.Summary + "\n"
-	}
-
-	// 执行MCP外部工具
-	for _, mt := range mcpTools {
-		sendEvent("tool_call", map[string]interface{}{
-			"tool":   mt.Name,
-			"label":  fmt.Sprintf("MCP[%s]: %s", mt.Server, mt.Description),
-			"api":    fmt.Sprintf("MCP://%s/%s", mt.Server, mt.Name),
-			"params": map[string]string{"input": req.Question},
-		})
-
-		mcpResult, err := skill.GetMCPRegistry().CallTool(ctx, mt.Server, mt.Name, map[string]interface{}{"input": req.Question})
-		if err != nil {
-			sendEvent("tool_result", map[string]interface{}{
-				"tool": mt.Name, "label": mt.Description,
-				"render": "empty", "count": 0, "result": "MCP调用失败: " + err.Error(),
-			})
-			continue
-		}
-		sendEvent("tool_result", map[string]interface{}{
-			"tool": mt.Name, "label": mt.Description,
-			"render": "json", "count": 1, "result": mcpResult,
-		})
-		toolContext += fmt.Sprintf("MCP工具[%s]结果: %v\n", mt.Name, mcpResult)
 	}
 
 	// ===== 第3步：LLM汇总生成回答（流式） =====
