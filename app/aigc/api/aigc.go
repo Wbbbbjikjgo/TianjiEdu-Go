@@ -50,6 +50,11 @@ func main() {
 			Handler: chatHandler.SessionList,
 		},
 		{
+			Method:  http.MethodGet,
+			Path:    "/session/:id/history",
+			Handler: chatHandler.ChatHistory,
+		},
+		{
 			Method:  http.MethodDelete,
 			Path:    "/session/:id",
 			Handler: chatHandler.DeleteSession,
@@ -59,6 +64,12 @@ func main() {
 			Method:  http.MethodGet,
 			Path:    "/hot-questions",
 			Handler: getHotQuestions(ctx),
+		},
+		// ===== 订单（AI助手购买流程） =====
+		{
+			Method:  http.MethodPost,
+			Path:    "/order/create",
+			Handler: chatHandler.CreateOrder,
 		},
 	})
 
