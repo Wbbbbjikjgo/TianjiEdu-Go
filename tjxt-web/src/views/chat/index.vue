@@ -171,21 +171,36 @@ async function handleSend() {
 
   const msgId = chatStore.addAssistantPlaceholder()
 
-  chatStream(
+  const controller = chatStream(
     question,
     chatStore.currentConversationId || undefined,
-    (chunk) => {
-      chatStore.appendAssistantContent(msgId, chunk)
-    },
-    () => {
-      chatStore.finishAssistantMessage(msgId)
-      chatStore.loadSessions()
-    },
-    (_error) => {
-      chatStore.appendAssistantContent(msgId, '抱歉，出了点问题，请稍后重试。')
-      chatStore.finishAssistantMessage(msgId)
+    {
+      onSession: (conversationId) => {
+        chatStore.currentConversationId = conversationId
+      },
+      onThinking: (step) => {
+        chatStore.addThinkingStep(msgId, step)
+      },
+      onToolCall: (event) => {
+        chatStore.addToolCall(msgId, event)
+      },
+      onToolResult: (event) => {
+        chatStore.addToolResult(msgId, event)
+      },
+      onContent: (chunk) => {
+        chatStore.appendAssistantContent(msgId, chunk)
+      },
+      onError: (message) => {
+        chatStore.appendAssistantContent(msgId, '抱歉，出了点问题：' + message)
+        chatStore.finishAssistantMessage(msgId)
+      },
+      onDone: () => {
+        chatStore.finishAssistantMessage(msgId)
+        chatStore.loadSessions()
+      },
     }
   )
+  chatStore.abortController = controller
 }
 
 function handleQuickQuestion(question: string) {

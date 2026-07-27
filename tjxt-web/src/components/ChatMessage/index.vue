@@ -13,6 +13,21 @@
       <div class="message-role">
         {{ message.role === 'user' ? '我' : '小天' }}
       </div>
+
+      <!-- 思考过程 -->
+      <ThinkingSteps
+        v-if="message.role === 'assistant' && message.thinkingSteps && message.thinkingSteps.length > 0"
+        :steps="message.thinkingSteps"
+        :is-loading="message.loading && !message.content"
+      />
+
+      <!-- 工具调用 + 结果展示 -->
+      <ToolCallDisplay
+        v-if="message.role === 'assistant' && ((message.toolCalls && message.toolCalls.length > 0) || (message.toolResults && message.toolResults.length > 0))"
+        :tool-calls="message.toolCalls || []"
+        :tool-results="message.toolResults || []"
+      />
+
       <div class="message-body">
         <!-- 加载中 -->
         <div v-if="message.loading && !message.content" class="loading-dots">
@@ -21,6 +36,7 @@
         <!-- 消息文本 -->
         <div v-else class="message-text" v-html="renderContent(message.content)"></div>
       </div>
+
       <!-- 操作栏 -->
       <div v-if="message.role === 'assistant' && message.content && !message.loading" class="message-actions">
         <el-button text size="small" @click="handleCopy">
@@ -39,6 +55,8 @@
 import { User, DocumentCopy, Star } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import type { ChatMessage } from '@/stores/chat'
+import ThinkingSteps from '@/components/ThinkingSteps/index.vue'
+import ToolCallDisplay from '@/components/ToolCallDisplay/index.vue'
 
 const props = defineProps<{
   message: ChatMessage

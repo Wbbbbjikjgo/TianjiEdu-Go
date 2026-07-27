@@ -1,32 +1,60 @@
 // SSE (Server-Sent Events) 流式请求封装
-// 用于对接Go后端的AI流式对话接口
+// 支持结构化事件：thinking / tool_call / tool_result / content / session / error
 
-interface SSEOptions {
-  url: string
-  data: Record<string, any>
-  onMessage: (data: any) => void
-  onError?: (error: Error) => void
-  onDone?: () => void
-  headers?: Record<string, string>
+// 思考步骤
+export interface ThinkingStep {
+  step: string
+  content: string
 }
 
-export function createSSE(options: SSEOptions): AbortController {
+// 工具调用事件
+export interface ToolCallEvent {
+  tool: string
+  label: string
+  api?: string
+  params?: Record<string, any>
+}
+
+// 工具结果事件
+export interface ToolResultEvent {
+  tool: string
+  label: string
+  render: string   // 前端渲染类型: course_list / order_info / empty / text
+  count?: number
+  result: any      // 结构化数据
+}
+
+interface StreamCallbacks {
+  onSession?: (conversationId: string) => void
+  onThinking?: (step: ThinkingStep) => void
+  onToolCall?: (event: ToolCallEvent) => void
+  onToolResult?: (event: ToolResultEvent) => void
+  onContent?: (chunk: string) => void
+  onError?: (message: string) => void
+  onDone?: () => void
+}
+
+// 便捷方法：发送AI对话流式请求（结构化事件版）
+export function chatStream(
+  question: string,
+  conversationId: string | undefined,
+  callbacks: StreamCallbacks
+): AbortController {
   const controller = new AbortController()
-  const { url, data, onMessage, onError, onDone, headers } = options
+  const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:10010'
 
   const token = localStorage.getItem('token')
-  const requestHeaders: Record<string, string> = {
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...headers,
   }
   if (token) {
-    requestHeaders['Authorization'] = `Bearer ${token}`
+    headers['Authorization'] = `Bearer ${token}`
   }
 
-  fetch(url, {
+  fetch(`${baseUrl}/aigc/chat/stream`, {
     method: 'POST',
-    headers: requestHeaders,
-    body: JSON.stringify(data),
+    headers,
+    body: JSON.stringify({ question, conversationId }),
     signal: controller.signal,
   })
     .then(async (response) => {
@@ -35,9 +63,7 @@ export function createSSE(options: SSEOptions): AbortController {
       }
 
       const reader = response.body?.getReader()
-      if (!reader) {
-        throw new Error('No reader available')
-      }
+      if (!reader) throw new Error('No reader available')
 
       const decoder = new TextDecoder()
       let buffer = ''
@@ -54,51 +80,60 @@ export function createSSE(options: SSEOptions): AbortController {
           if (line.startsWith('data: ')) {
             const dataStr = line.slice(6).trim()
 
-            // 检查结束标记
             if (dataStr === '[DONE]') {
-              onDone?.()
+              callbacks.onDone?.()
               return
             }
 
             try {
               const parsed = JSON.parse(dataStr)
-              onMessage(parsed)
+              handleEvent(parsed, callbacks)
             } catch {
-              // 非JSON数据，直接传递
-              onMessage({ content: dataStr })
+              // 非JSON，当作content
+              callbacks.onContent?.(dataStr)
             }
           }
         }
       }
 
-      onDone?.()
+      callbacks.onDone?.()
     })
     .catch((error) => {
       if (error.name === 'AbortError') return
-      onError?.(error)
+      callbacks.onError?.(error.message || '网络错误')
     })
 
   return controller
 }
 
-// 便捷方法：发送AI对话流式请求
-export function chatStream(
-  question: string,
-  conversationId: string | undefined,
-  onChunk: (content: string) => void,
-  onDone: () => void,
-  onError?: (error: Error) => void
-): AbortController {
-  const baseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:10010'
-  return createSSE({
-    url: `${baseUrl}/aigc/chat/stream`,
-    data: { question, conversationId },
-    onMessage: (data) => {
-      if (data.content) {
-        onChunk(data.content)
-      }
-    },
-    onDone,
-    onError,
-  })
+// 解析结构化事件
+function handleEvent(parsed: any, callbacks: StreamCallbacks) {
+  if (!parsed.type) {
+    // 兼容旧格式
+    if (parsed.conversationId) callbacks.onSession?.(parsed.conversationId)
+    else if (parsed.content) callbacks.onContent?.(parsed.content)
+    else if (parsed.error) callbacks.onError?.(parsed.error)
+    return
+  }
+
+  switch (parsed.type) {
+    case 'session':
+      callbacks.onSession?.(parsed.data?.conversationId || '')
+      break
+    case 'thinking':
+      callbacks.onThinking?.(parsed.data as ThinkingStep)
+      break
+    case 'tool_call':
+      callbacks.onToolCall?.(parsed.data as ToolCallEvent)
+      break
+    case 'tool_result':
+      callbacks.onToolResult?.(parsed.data as ToolResultEvent)
+      break
+    case 'content':
+      callbacks.onContent?.(typeof parsed.data === 'string' ? parsed.data : '')
+      break
+    case 'error':
+      callbacks.onError?.(parsed.data?.message || '未知错误')
+      break
+  }
 }

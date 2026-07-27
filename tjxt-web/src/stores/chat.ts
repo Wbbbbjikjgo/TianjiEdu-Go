@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { Session } from '@/api/aigc'
-import { getSessionList, deleteSession as deleteSessionApi } from '@/api/aigc'
+import type { Session, ChatHistoryMsg } from '@/api/aigc'
+import { getSessionList, deleteSession as deleteSessionApi, getChatHistory } from '@/api/aigc'
+import type { ThinkingStep, ToolCallEvent, ToolResultEvent } from '@/utils/sse'
 
 // 消息类型
 export interface ChatMessage {
@@ -10,6 +11,9 @@ export interface ChatMessage {
   content: string
   timestamp: number
   loading?: boolean
+  thinkingSteps?: ThinkingStep[]   // 思考过程
+  toolCalls?: ToolCallEvent[]      // 工具调用记录
+  toolResults?: ToolResultEvent[]  // 工具返回结果
 }
 
 export const useChatStore = defineStore('chat', () => {
@@ -46,8 +50,35 @@ export const useChatStore = defineStore('chat', () => {
       content: '',
       timestamp: Date.now(),
       loading: true,
+      thinkingSteps: [],
+      toolCalls: [],
+      toolResults: [],
     })
     return id
+  }
+
+  // 添加思考步骤
+  function addThinkingStep(id: string, step: ThinkingStep) {
+    const msg = messages.value.find(m => m.id === id)
+    if (msg && msg.thinkingSteps) {
+      msg.thinkingSteps.push(step)
+    }
+  }
+
+  // 添加工具调用事件
+  function addToolCall(id: string, event: ToolCallEvent) {
+    const msg = messages.value.find(m => m.id === id)
+    if (msg && msg.toolCalls) {
+      msg.toolCalls.push(event)
+    }
+  }
+
+  // 添加工具结果事件
+  function addToolResult(id: string, event: ToolResultEvent) {
+    const msg = messages.value.find(m => m.id === id)
+    if (msg && msg.toolResults) {
+      msg.toolResults.push(event)
+    }
   }
 
   // 更新AI消息内容（流式追加）
@@ -75,11 +106,25 @@ export const useChatStore = defineStore('chat', () => {
     isLoading.value = false
   }
 
-  // 切换会话
-  function switchConversation(conversationId: string) {
+  // 切换会话（加载历史消息）
+  async function switchConversation(conversationId: string) {
     currentConversationId.value = conversationId
-    // 这里可以从后端加载历史消息
     messages.value = []
+    isLoading.value = true
+
+    try {
+      const history: ChatHistoryMsg[] = await getChatHistory(conversationId)
+      messages.value = history.map((msg, idx) => ({
+        id: `${conversationId}-${idx}`,
+        role: msg.role,
+        content: msg.content,
+        timestamp: Date.now() - (history.length - idx) * 1000,
+      }))
+    } catch {
+      messages.value = []
+    } finally {
+      isLoading.value = false
+    }
   }
 
   // 加载会话列表
@@ -123,6 +168,9 @@ export const useChatStore = defineStore('chat', () => {
     hasConversation,
     addUserMessage,
     addAssistantPlaceholder,
+    addThinkingStep,
+    addToolCall,
+    addToolResult,
     appendAssistantContent,
     finishAssistantMessage,
     newConversation,
