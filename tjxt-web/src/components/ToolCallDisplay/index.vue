@@ -100,6 +100,58 @@
         </div>
       </template>
 
+      <!-- 学习统计 -->
+      <template v-else-if="result.render === 'stats'">
+        <div class="result-header">
+          <el-icon><DataLine /></el-icon>
+          <span>{{ result.label }}</span>
+        </div>
+        <div class="stats-panel">
+          <div class="stats-grid">
+            <div class="stat-item">
+              <span class="stat-value">{{ result.result.purchasedCourses }}</span>
+              <span class="stat-label">已购课程</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-value">{{ result.result.totalCourses }}</span>
+              <span class="stat-label">平台总课程</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-value">{{ result.result.studyDays }}天</span>
+              <span class="stat-label">学习天数</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-value">{{ result.result.totalHours }}h</span>
+              <span class="stat-label">累计学习</span>
+            </div>
+          </div>
+          <div v-if="result.result.categories?.length" class="stats-categories">
+            <div v-for="cat in result.result.categories" :key="cat.name" class="cat-row">
+              <span>{{ cat.name || '未分类' }}</span>
+              <el-progress :percentage="Math.round(cat.count / result.result.totalCourses * 100)" :stroke-width="8" :show-text="false" style="flex:1" />
+              <span class="cat-count">{{ cat.count }}门</span>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- 系统状态 -->
+      <template v-else-if="result.render === 'status'">
+        <div class="result-header">
+          <el-icon><Monitor /></el-icon>
+          <span>{{ result.label }}</span>
+        </div>
+        <div class="status-panel">
+          <div v-for="svc in result.result" :key="svc.port" class="status-row">
+            <span class="status-dot" :class="svc.status"></span>
+            <span class="status-name">{{ svc.name }}</span>
+            <span class="status-port">:{{ svc.port }}</span>
+            <el-tag size="small" :type="svc.status === 'online' ? 'success' : 'danger'">{{ svc.status === 'online' ? '运行中' : '离线' }}</el-tag>
+            <span class="status-latency">{{ svc.latency }}</span>
+          </div>
+        </div>
+      </template>
+
       <!-- 空结果 -->
       <template v-else-if="result.render === 'empty'">
         <div class="empty-result">
@@ -125,7 +177,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Loading, Connection, Reading, ShoppingCart, InfoFilled, Document, User } from '@element-plus/icons-vue'
+import { Loading, Connection, Reading, ShoppingCart, InfoFilled, Document, User, DataLine, Monitor } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import type { ToolCallEvent, ToolResultEvent } from '@/utils/sse'
 import { createOrder } from '@/api/aigc'
@@ -374,5 +426,109 @@ async function handleBuy(course: any) {
   margin: 0;
   font-family: 'Consolas', monospace;
   white-space: pre-wrap;
+}
+
+/* 学习统计 */
+.stats-panel {
+  background: #fff;
+  border: 1px solid #e4e7ed;
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.stat-item {
+  text-align: center;
+  padding: 8px 4px;
+  background: #f0f7ff;
+  border-radius: 8px;
+}
+
+.stat-value {
+  display: block;
+  font-size: 18px;
+  font-weight: 700;
+  color: #409eff;
+}
+
+.stat-label {
+  font-size: 11px;
+  color: #909399;
+}
+
+.stats-categories {
+  border-top: 1px solid #f0f2f5;
+  padding-top: 8px;
+}
+
+.cat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #606266;
+  padding: 4px 0;
+}
+
+.cat-count {
+  font-size: 11px;
+  color: #909399;
+  min-width: 30px;
+}
+
+/* 系统状态 */
+.status-panel {
+  background: #fff;
+  border: 1px solid #e4e7ed;
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 13px;
+  border-bottom: 1px solid #f5f7fa;
+}
+
+.status-row:last-child {
+  border-bottom: none;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f56c6c;
+}
+
+.status-dot.online {
+  background: #67c23a;
+}
+
+.status-name {
+  font-weight: 500;
+  color: #303133;
+}
+
+.status-port {
+  font-family: 'Consolas', monospace;
+  font-size: 11px;
+  color: #909399;
+}
+
+.status-latency {
+  margin-left: auto;
+  font-size: 11px;
+  color: #909399;
+  font-family: 'Consolas', monospace;
 }
 </style>
