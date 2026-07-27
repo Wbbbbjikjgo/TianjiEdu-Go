@@ -12,6 +12,7 @@ import (
 	"tjxt/app/aigc/agent"
 	"tjxt/app/aigc/api/internal/svc"
 	"tjxt/app/aigc/model"
+	"tjxt/app/aigc/skill"
 	"tjxt/common/core/response"
 
 	"github.com/cloudwego/eino/schema"
@@ -127,28 +128,58 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 	}
 	sendEvent("thinking", map[string]string{"step": "dispatch", "content": routeLabel})
 
-	// ===== 第2步：子Agent执行工具调用（每个子Agent只调用自己模块的接口） =====
+	// ===== 第2步：Skill注册表匹配 + 执行（每个Skill对应一个后端接口） =====
 	var toolContext string
 
-	switch agentType {
-	case agent.AgentTypeCourse:
-		// CourseAgent → 调用课程服务接口
-		toolContext = h.execCourseQueryTool(ctx, req.Question, sendEvent)
+	// 从Skill注册表中匹配用户意图对应的技能
+	matchedSkills := skill.Global().MatchByKeywords(req.Question)
 
-	case agent.AgentTypeTrade:
-		// TradeAgent → 调用交易服务接口（订单+课程价格）
-		toolContext = h.execOrderQueryTool(ctx, sendEvent)
-		toolContext += "\n" + h.execCourseQueryTool(ctx, req.Question, sendEvent)
-
-	case agent.AgentTypeUser:
-		// UserAgent → 调用用户服务接口
-		toolContext = h.execUserInfoTool(ctx, sendEvent)
-
-	default:
-		// ChatAgent: 检测是否涉及课程关键词，是则调用课程接口
-		if h.needsCourseTool(req.Question) {
-			toolContext = h.execCourseQueryTool(ctx, req.Question, sendEvent)
+	// 如果路由到了特定Agent但没有匹配到skill，使用Agent默认skill
+	if len(matchedSkills) == 0 {
+		switch agentType {
+		case agent.AgentTypeCourse:
+			if s, ok := skill.Global().Get("course_search"); ok {
+				matchedSkills = append(matchedSkills, s)
+			}
+		case agent.AgentTypeTrade:
+			if s, ok := skill.Global().Get("order_query"); ok {
+				matchedSkills = append(matchedSkills, s)
+			}
+		case agent.AgentTypeUser:
+			if s, ok := skill.Global().Get("user_info"); ok {
+				matchedSkills = append(matchedSkills, s)
+			}
 		}
+	}
+
+	// 执行匹配到的技能（最多执行3个）
+	if len(matchedSkills) > 3 {
+		matchedSkills = matchedSkills[:3]
+	}
+
+	for _, sk := range matchedSkills {
+		sendEvent("tool_call", map[string]interface{}{
+			"tool":   sk.Name(),
+			"label":  fmt.Sprintf("%s: %s", sk.Agent(), sk.Description()),
+			"api":    sk.API(),
+			"params": map[string]string{"keyword": req.Question},
+		})
+
+		result, err := sk.Execute(ctx, map[string]interface{}{"keyword": req.Question, "userId": "1"})
+		if err != nil {
+			sendEvent("tool_result", map[string]interface{}{
+				"tool": sk.Name(), "label": sk.Description(),
+				"render": "empty", "count": 0, "result": "执行失败: " + err.Error(),
+			})
+			continue
+		}
+
+		sendEvent("tool_result", map[string]interface{}{
+			"tool": sk.Name(), "label": result.Label,
+			"render": result.Render, "count": result.Count, "result": result.Data,
+		})
+
+		toolContext += result.Summary + "\n"
 	}
 
 	// ===== 第3步：LLM汇总生成回答（流式） =====
@@ -326,155 +357,21 @@ func (h *ChatHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
 	response.Ok(w, r)
 }
 
-// ===== 编排器工具方法（子Agent显式调用后端接口） =====
+// SkillList 获取小天所有可用技能列表（内置 + MCP外部）
+func (h *ChatHandler) SkillList(w http.ResponseWriter, r *http.Request) {
+	skills := skill.Global().List()
+	response.OkWithData(w, r, skills)
+}
+
+// ===== 工具方法已迁移到 skill 包（app/aigc/skill/） =====
+// 课程搜索 → skill.CourseSearchSkill
+// 订单查询 → skill.OrderQuerySkill
+// 用户信息 → skill.UserInfoSkill
+// 学习统计 → skill.LearningStatsSkill
+// 系统状态 → skill.SystemStatusSkill
+// MCP外部工具 → skill.MCPSkill
 
 type sendEventFn func(eventType string, data interface{})
-
-// execCourseQueryTool 执行课程查询工具（广播 tool_call/tool_result）
-func (h *ChatHandler) execCourseQueryTool(ctx context.Context, question string, sendEvent sendEventFn) string {
-	sendEvent("tool_call", map[string]interface{}{
-		"tool":   "query_courses",
-		"label":  "RecommendAgent: 调用课程查询接口",
-		"api":    "GET /course/list",
-		"params": map[string]string{"keyword": question, "status": "已上架"},
-	})
-
-	courses, err := h.queryRecommendCourses(ctx, question)
-	if err != nil || len(courses) == 0 {
-		sendEvent("tool_result", map[string]interface{}{
-			"tool": "query_courses", "label": "课程查询完成",
-			"render": "empty", "count": 0, "result": "未找到相关课程",
-		})
-		return "工具查询结果: 未找到相关课程"
-	}
-
-	sendEvent("tool_result", map[string]interface{}{
-		"tool": "query_courses", "label": "课程查询完成",
-		"render": "course_list", "count": len(courses), "result": courses,
-	})
-
-	// 构建工具结果文本（喜给LLM）
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("工具查询结果: 找到%d门课程\n", len(courses)))
-	for i, c := range courses {
-		price := "免费"
-		if c.Free == 0 {
-			price = fmt.Sprintf("¥%.0f", float64(c.Price)/100)
-		}
-		sb.WriteString(fmt.Sprintf("%d. %s | 价格:%s | 评分:%.1f | %d节\n", i+1, c.Name, price, float64(c.Score)/10, c.SectionNum))
-	}
-	return sb.String()
-}
-
-// execOrderQueryTool 执行订单查询工具（TradeAgent 负责）
-func (h *ChatHandler) execOrderQueryTool(ctx context.Context, sendEvent sendEventFn) string {
-	sendEvent("tool_call", map[string]interface{}{
-		"tool":   "query_orders",
-		"label":  "BuyAgent: 调用订单查询接口",
-		"api":    "GET /trade/order/list",
-		"params": map[string]string{"userId": "1"},
-	})
-
-	type OrderInfo struct {
-		ID          int64  `gorm:"column:id"`
-		TotalAmount int    `gorm:"column:total_amount"`
-		Status      int    `gorm:"column:status"`
-	}
-	var orders []OrderInfo
-	h.svcCtx.DB.Table("tj_trade.`order`").Where("user_id = 1 AND deleted = 0").Order("create_time DESC").Limit(3).Find(&orders)
-
-	if len(orders) == 0 {
-		sendEvent("tool_result", map[string]interface{}{
-			"tool": "query_orders", "label": "订单查询完成",
-			"render": "empty", "count": 0, "result": "暂无历史订单",
-		})
-		return "工具查询结果: 用户暂无历史订单"
-	}
-
-	statusMap := map[int]string{1: "待支付", 2: "已支付", 3: "已关闭", 4: "已完成", 5: "已报名"}
-	type OrderDisplay struct {
-		ID     int64  `json:"id"`
-		Amount string `json:"amount"`
-		Status string `json:"status"`
-	}
-	displays := make([]OrderDisplay, 0, len(orders))
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("工具查询结果: 找到%d个订单\n", len(orders)))
-	for _, o := range orders {
-		st := statusMap[o.Status]
-		if st == "" {
-			st = "未知"
-		}
-		displays = append(displays, OrderDisplay{ID: o.ID, Amount: fmt.Sprintf("¥%.0f", float64(o.TotalAmount)/100), Status: st})
-		sb.WriteString(fmt.Sprintf("- 订单%d: 金额¥%.0f, 状态:%s\n", o.ID, float64(o.TotalAmount)/100, st))
-	}
-
-	sendEvent("tool_result", map[string]interface{}{
-		"tool": "query_orders", "label": "订单查询完成",
-		"render": "order_list", "count": len(orders), "result": displays,
-	})
-	return sb.String()
-}
-
-// execUserInfoTool 执行用户信息查询工具（UserAgent 负责）
-func (h *ChatHandler) execUserInfoTool(ctx context.Context, sendEvent sendEventFn) string {
-	sendEvent("tool_call", map[string]interface{}{
-		"tool":   "query_user_info",
-		"label":  "UserAgent: 调用用户信息接口",
-		"api":    "GET /user/info",
-		"params": map[string]string{"userId": "1"},
-	})
-
-	type UserInfo struct {
-		ID       int64  `gorm:"column:id"`
-		Username string `gorm:"column:username"`
-		Phone    string `gorm:"column:cell_phone"`
-		Status   int    `gorm:"column:status"`
-	}
-	var user UserInfo
-	h.svcCtx.DB.Table("tj_user.user").Where("id = 1").First(&user)
-
-	// 查询已购课程数
-	type OrderCount struct {
-		Count int `gorm:"column:cnt"`
-	}
-	var oc OrderCount
-	h.svcCtx.DB.Table("tj_trade.`order`").Where("user_id = 1 AND status IN (2,4,5) AND deleted = 0").Select("COUNT(*) as cnt").Scan(&oc)
-
-	if user.ID == 0 {
-		sendEvent("tool_result", map[string]interface{}{
-			"tool": "query_user_info", "label": "用户查询完成",
-			"render": "empty", "count": 0, "result": "未找到用户信息",
-		})
-		return "工具查询结果: 未找到用户信息"
-	}
-
-	userDisplay := map[string]interface{}{
-		"id":            user.ID,
-		"username":      user.Username,
-		"phone":         user.Phone,
-		"purchasedCount": oc.Count,
-	}
-
-	sendEvent("tool_result", map[string]interface{}{
-		"tool": "query_user_info", "label": "用户信息查询完成",
-		"render": "user_info", "count": 1, "result": userDisplay,
-	})
-
-	return fmt.Sprintf("工具查询结果: 用户=%s, 手机=%s, 已购课程数=%d", user.Username, user.Phone, oc.Count)
-}
-
-// needsCourseTool 检测问题是否涉及课程相关关键词
-func (h *ChatHandler) needsCourseTool(question string) bool {
-	keywords := []string{"课程", "推荐", "有什么课", "学什么", "找课", "搜课", "Java", "Go", "Python", "Vue", "React", "MySQL", "Redis", "AI", "LLM"}
-	q := strings.ToLower(question)
-	for _, kw := range keywords {
-		if strings.Contains(q, strings.ToLower(kw)) {
-			return true
-		}
-	}
-	return false
-}
 
 // buildSystemPrompt 构建系统提示（包含工具结果上下文）
 func (h *ChatHandler) buildSystemPrompt(agentType agent.AgentType, toolContext string) string {

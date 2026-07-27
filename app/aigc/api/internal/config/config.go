@@ -31,4 +31,6 @@ type Config struct {
 		Type string
 		Pass string
 	}
+	// MCP外部技能服务器（可选）name -> endpoint
+	MCP map[string]string `json:",optional"`
 }

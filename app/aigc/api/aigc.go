@@ -71,6 +71,12 @@ func main() {
 			Path:    "/order/create",
 			Handler: chatHandler.CreateOrder,
 		},
+		// ===== Skill/MCP 扩展能力列表 =====
+		{
+			Method:  http.MethodGet,
+			Path:    "/skills",
+			Handler: chatHandler.SkillList,
+		},
 	})
 
 	fmt.Printf("AIGC服务启动在端口 %d (Eino + DashScope + Agent)\n", c.Port)

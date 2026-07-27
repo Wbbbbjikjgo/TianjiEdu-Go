@@ -6,6 +6,7 @@ import (
 	"tjxt/app/aigc/agent"
 	"tjxt/app/aigc/api/internal/config"
 	"tjxt/app/aigc/memory"
+	"tjxt/app/aigc/skill"
 	aigctool "tjxt/app/aigc/tool"
 
 	"github.com/cloudwego/eino/components/model"
@@ -100,6 +101,15 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	if err != nil {
 		logx.Errorf("创建BuyAgent失败: %v", err)
 	}
+
+	// ===== 初始化 Skill + MCP 扩展系统 =====
+	mcpEndpoints := map[string]string{}
+	if c.MCP != nil {
+		for name, endpoint := range c.MCP {
+			mcpEndpoints[name] = endpoint
+		}
+	}
+	skill.InitSkills(gormDB, mcpEndpoints)
 
 	return &ServiceContext{
 		Config:         c,
