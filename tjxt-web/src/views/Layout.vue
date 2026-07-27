@@ -10,31 +10,7 @@
           </h1>
         </div>
 
-        <!-- 搜索框 -->
-        <div class="header-search">
-          <el-input
-            v-model="searchKeyword"
-            placeholder="搜索课程、讲师、知识..."
-            clearable
-            @keyup.enter="handleSearch"
-          >
-            <template #prefix>
-              <el-icon><Search /></el-icon>
-            </template>
-          </el-input>
-        </div>
-
         <div class="header-right">
-          <!-- 购物车 -->
-          <div class="header-icon-btn" title="购物车" @click="$router.push('/cart')">
-            <el-icon :size="20"><ShoppingCart /></el-icon>
-          </div>
-          <!-- 学习中心 -->
-          <div class="header-link" @click="$router.push('/study')">
-            <el-icon :size="16"><Reading /></el-icon>
-            <span>学习中心</span>
-          </div>
-
           <!-- 用户信息 -->
           <template v-if="isLoggedIn">
             <el-dropdown trigger="click" @command="handleCommand">
@@ -64,22 +40,17 @@
     <main class="main-content">
       <router-view />
     </main>
-
-    <!-- AI 悬浮挂件 -->
-    <AiFloatingWidget />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Search, ShoppingCart, Reading, User } from '@element-plus/icons-vue'
+import { User } from '@element-plus/icons-vue'
 import { logout } from '@/api/auth'
-import AiFloatingWidget from '@/components/AiFloatingWidget/index.vue'
 
 const router = useRouter()
-const searchKeyword = ref('')
 
 const isLoggedIn = computed(() => !!localStorage.getItem('token'))
 const userInfo = computed(() => {
@@ -89,12 +60,6 @@ const userInfo = computed(() => {
     return {}
   }
 })
-
-function handleSearch() {
-  if (searchKeyword.value.trim()) {
-    router.push({ path: '/course', query: { keyword: searchKeyword.value } })
-  }
-}
 
 function handleCommand(command: string) {
   if (command === 'logout') {

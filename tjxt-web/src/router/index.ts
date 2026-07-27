@@ -14,15 +14,9 @@ const routes: RouteRecordRaw[] = [
     children: [
       {
         path: '',
-        name: 'Home',
-        component: () => import('@/views/home/index.vue'),
-        meta: { title: '首页' },
-      },
-      {
-        path: 'course',
-        name: 'Course',
-        component: () => import('@/views/course/index.vue'),
-        meta: { title: '课程中心' },
+        name: 'Chat',
+        component: () => import('@/views/chat/index.vue'),
+        meta: { title: 'AI助理' },
       },
     ],
   },

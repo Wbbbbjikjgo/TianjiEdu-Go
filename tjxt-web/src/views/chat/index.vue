@@ -1,7 +1,7 @@
 <template>
   <div class="chat-page">
     <!-- 左侧会话列表 -->
-    <aside class="chat-sidebar">
+    <aside class="session-sidebar">
       <div class="sidebar-header">
         <el-button type="primary" class="new-chat-btn" @click="handleNewChat">
           <el-icon><Plus /></el-icon>
@@ -10,46 +10,52 @@
       </div>
       <div class="session-list">
         <div
-          v-for="session in chatStore.sessions"
-          :key="session.conversationId"
+          v-for="s in chatStore.sessions"
+          :key="s.conversationId"
           class="session-item"
-          :class="{ active: session.conversationId === chatStore.currentConversationId }"
-          @click="handleSwitchSession(session.conversationId)"
+          :class="{ active: s.conversationId === chatStore.currentConversationId }"
+          @click="handleSwitchSession(s.conversationId)"
         >
           <el-icon class="session-icon"><ChatDotRound /></el-icon>
-          <span class="session-title">{{ session.title }}</span>
-          <el-icon class="session-delete" @click.stop="handleDeleteSession(session.conversationId)">
-            <Delete />
-          </el-icon>
+          <span class="session-title">{{ s.title }}</span>
+          <el-icon class="session-delete" @click.stop="handleDeleteSession(s.conversationId)"><Delete /></el-icon>
         </div>
-        <div v-if="chatStore.sessions.length === 0" class="empty-tip">
-          暂无对话记录
+        <div v-if="chatStore.sessions.length === 0" class="empty-sessions">
+          暂无历史对话
         </div>
       </div>
     </aside>
 
-    <!-- 右侧对话区 -->
-    <div class="chat-main">
+    <!-- 右侧聊天主区域 -->
+    <main class="chat-main">
       <!-- 消息区域 -->
-      <div class="message-area" ref="messageAreaRef">
+      <div class="chat-body" ref="messageAreaRef">
         <!-- 欢迎页 -->
         <div v-if="!chatStore.hasConversation" class="welcome">
-          <div class="welcome-icon">🤖</div>
-          <h2>你好，我是小天</h2>
-          <p class="welcome-desc">天机学堂AI助手，可以帮你解答课程问题、推荐课程、提供学习建议</p>
-          
-          <!-- 热门问题 -->
+          <div class="welcome-avatar">🤖</div>
+          <h2>Hello，我是天机AI助理</h2>
+          <p class="welcome-desc">我是由天机学堂倾力打造的智能助理，我不仅能推荐课程、答疑解惑，还能为您激发创意、畅聊心事。</p>
+
           <div class="hot-questions">
-            <h3>💡 试试这些问题</h3>
+            <div class="hot-header">
+              <span>试试这样问我：</span>
+              <span class="refresh-btn" @click="refreshQuestions">
+                换一换
+                <el-icon :size="12"><Refresh /></el-icon>
+              </span>
+            </div>
             <div class="question-grid">
               <div
-                v-for="q in hotQuestions"
+                v-for="q in displayQuestions"
                 :key="q.id"
                 class="question-card"
                 @click="handleQuickQuestion(q.question)"
               >
-                <span class="question-category">{{ q.category }}</span>
-                <span class="question-text">{{ q.question }}</span>
+                <div class="question-tag">
+                  <span class="tag-icon">?</span>
+                  <span class="tag-text">{{ q.category }}</span>
+                </div>
+                <p class="question-text">{{ q.question }}</p>
               </div>
             </div>
           </div>
@@ -66,63 +72,66 @@
       </div>
 
       <!-- 输入区域 -->
-      <div class="input-area">
+      <div class="chat-footer">
         <div class="input-wrapper">
           <el-input
             v-model="inputText"
             type="textarea"
             :autosize="{ minRows: 1, maxRows: 4 }"
-            placeholder="输入你的问题..."
+            placeholder="请将您的问题告诉我，Shift+Enter换行"
             class="chat-input"
             @keydown.enter.exact.prevent="handleSend"
           />
-          <div class="input-actions">
+          <div class="input-bottom">
+            <span class="input-hint">天机AI助理可能会犯错，请核对重要信息</span>
             <el-button
-              v-if="chatStore.isLoading"
-              type="danger"
-              circle
-              @click="handleStop"
-            >
-              <el-icon><VideoPause /></el-icon>
-            </el-button>
-            <el-button
-              v-else
               type="primary"
-              circle
-              :disabled="!inputText.trim()"
+              :disabled="!inputText.trim() || chatStore.isLoading"
               @click="handleSend"
+              class="send-btn"
             >
-              <el-icon><Promotion /></el-icon>
+              发送
             </el-button>
           </div>
         </div>
       </div>
-    </div>
+    </main>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick, watch } from 'vue'
-import { Plus, ChatDotRound, Delete, VideoPause, Promotion } from '@element-plus/icons-vue'
+import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { Plus, Refresh, Delete, ChatDotRound } from '@element-plus/icons-vue'
 import { useChatStore } from '@/stores/chat'
 import { chatStream } from '@/utils/sse'
 import { getHotQuestions, type HotQuestion } from '@/api/aigc'
 import ChatMessageItem from '@/components/ChatMessage/index.vue'
 
 const chatStore = useChatStore()
+
 const inputText = ref('')
 const messageAreaRef = ref<HTMLElement>()
 const hotQuestions = ref<HotQuestion[]>([])
+const questionOffset = ref(0)
 
-// 默认热门问题
 const defaultQuestions: HotQuestion[] = [
-  { id: 1, question: '有什么适合初学者的课程推荐吗？', category: '推荐', sort: 1 },
-  { id: 2, question: '最新的Java课程有哪些？', category: '课程', sort: 2 },
-  { id: 3, question: '如何学习Go语言？', category: '学习', sort: 3 },
-  { id: 4, question: '有没有免费课程？', category: '免费', sort: 4 },
+  { id: 1, question: '能帮我推荐一个合适的课吗？', category: '课程推荐', sort: 1 },
+  { id: 2, question: '最近有什么新课吗？', category: '课程推荐', sort: 2 },
+  { id: 3, question: '根据我的学习时长、习惯、课程，帮我制定下一个阶段的学习计划。', category: '学习安排', sort: 3 },
+  { id: 4, question: '天机AI助理能为我做什么？', category: '功能介绍', sort: 4 },
 ]
 
-// 加载热门问题和会话列表
+const displayQuestions = computed(() => {
+  const qs = hotQuestions.value.length > 0 ? hotQuestions.value : defaultQuestions
+  if (qs.length <= 4) return qs
+  const start = questionOffset.value % qs.length
+  const result = []
+  for (let i = 0; i < 4; i++) {
+    result.push(qs[(start + i) % qs.length])
+  }
+  return result
+})
+
 onMounted(async () => {
   try {
     const questions = await getHotQuestions()
@@ -133,12 +142,10 @@ onMounted(async () => {
   chatStore.loadSessions()
 })
 
-// 监听消息变化，自动滚动到底部
 watch(() => chatStore.messages.length, () => {
   nextTick(() => scrollToBottom())
 })
 
-// 监听消息内容变化（流式更新时滚动）
 watch(
   () => chatStore.messages.map(m => m.content).join(''),
   () => nextTick(() => scrollToBottom())
@@ -150,7 +157,10 @@ function scrollToBottom() {
   }
 }
 
-// 发送消息
+function refreshQuestions() {
+  questionOffset.value += 4
+}
+
 async function handleSend() {
   const question = inputText.value.trim()
   if (!question || chatStore.isLoading) return
@@ -161,8 +171,7 @@ async function handleSend() {
 
   const msgId = chatStore.addAssistantPlaceholder()
 
-  // 发起流式请求
-  const controller = chatStream(
+  chatStream(
     question,
     chatStore.currentConversationId || undefined,
     (chunk) => {
@@ -170,7 +179,6 @@ async function handleSend() {
     },
     () => {
       chatStore.finishAssistantMessage(msgId)
-      // 更新会话列表
       chatStore.loadSessions()
     },
     (_error) => {
@@ -178,60 +186,51 @@ async function handleSend() {
       chatStore.finishAssistantMessage(msgId)
     }
   )
-
-  chatStore.abortController = controller
 }
 
-// 快速提问
 function handleQuickQuestion(question: string) {
   inputText.value = question
   handleSend()
 }
 
-// 新建对话
 function handleNewChat() {
   chatStore.newConversation()
 }
 
-// 切换会话
 function handleSwitchSession(conversationId: string) {
   chatStore.switchConversation(conversationId)
 }
 
-// 删除会话
 function handleDeleteSession(conversationId: string) {
   chatStore.removeSession(conversationId)
-}
-
-// 停止生成
-function handleStop() {
-  chatStore.stopGeneration()
 }
 </script>
 
 <style scoped>
 .chat-page {
   display: flex;
-  height: calc(100vh - 60px);
-  background: #fff;
+  height: calc(100vh - 64px);
+  background: #f5f7fa;
 }
 
-/* 左侧会话列表 */
-.chat-sidebar {
+/* ===== 左侧会话列表 ===== */
+.session-sidebar {
   width: 260px;
+  background: #fff;
   border-right: 1px solid #e4e7ed;
   display: flex;
   flex-direction: column;
-  background: #fafafa;
+  flex-shrink: 0;
 }
 
 .sidebar-header {
   padding: 16px;
-  border-bottom: 1px solid #e4e7ed;
+  border-bottom: 1px solid #f0f2f5;
 }
 
 .new-chat-btn {
   width: 100%;
+  border-radius: 10px;
 }
 
 .session-list {
@@ -245,62 +244,74 @@ function handleStop() {
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: 10px;
   cursor: pointer;
   transition: all 0.2s;
   margin-bottom: 4px;
 }
 
 .session-item:hover {
-  background: #e8e8e8;
+  background: #f0f2f5;
 }
 
 .session-item.active {
   background: #ecf5ff;
-  color: #409eff;
 }
 
 .session-icon {
+  color: #409eff;
   flex-shrink: 0;
 }
 
 .session-title {
   flex: 1;
   font-size: 13px;
+  color: #303133;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .session-delete {
+  color: #c0c4cc;
   flex-shrink: 0;
   opacity: 0;
-  transition: opacity 0.2s;
-  cursor: pointer;
+  transition: all 0.2s;
 }
 
 .session-item:hover .session-delete {
   opacity: 1;
 }
 
-.empty-tip {
-  text-align: center;
-  color: #909399;
-  font-size: 13px;
-  padding: 24px 0;
+.session-delete:hover {
+  color: #f56c6c;
 }
 
-/* 右侧对话区 */
+.empty-sessions {
+  text-align: center;
+  color: #c0c4cc;
+  font-size: 13px;
+  padding: 40px 0;
+}
+
+/* ===== 右侧聊天主区域 ===== */
 .chat-main {
   flex: 1;
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
-.message-area {
+.chat-body {
   flex: 1;
   overflow-y: auto;
-  padding: 24px;
+  padding: 32px;
+}
+
+.chat-body > * {
+  max-width: 860px;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 /* 欢迎页 */
@@ -308,38 +319,54 @@ function handleStop() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  height: 100%;
+  padding-top: 60px;
   text-align: center;
 }
 
-.welcome-icon {
+.welcome-avatar {
   font-size: 64px;
   margin-bottom: 16px;
 }
 
 .welcome h2 {
-  font-size: 24px;
+  font-size: 26px;
   color: #303133;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .welcome-desc {
-  color: #909399;
   font-size: 14px;
-  margin-bottom: 32px;
+  color: #909399;
+  line-height: 1.6;
+  margin-bottom: 40px;
+  max-width: 520px;
 }
 
 .hot-questions {
   width: 100%;
-  max-width: 600px;
+  max-width: 640px;
 }
 
-.hot-questions h3 {
+.hot-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
   font-size: 14px;
   color: #606266;
-  margin-bottom: 12px;
-  text-align: left;
+}
+
+.refresh-btn {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: #409eff;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.refresh-btn:hover {
+  opacity: 0.8;
 }
 
 .question-grid {
@@ -349,70 +376,109 @@ function handleStop() {
 }
 
 .question-card {
-  padding: 12px 16px;
-  border: 1px solid #e4e7ed;
-  border-radius: 8px;
+  background: #fff;
+  border-radius: 12px;
+  padding: 16px;
   cursor: pointer;
   transition: all 0.2s;
   text-align: left;
+  border: 1px solid #e4e7ed;
 }
 
 .question-card:hover {
-  border-color: #409eff;
   background: #ecf5ff;
+  border-color: #d9ecff;
   transform: translateY(-2px);
-  box-shadow: 0 2px 8px rgba(64, 158, 255, 0.15);
+  box-shadow: 0 4px 12px rgba(64, 158, 255, 0.1);
 }
 
-.question-category {
-  display: inline-block;
+.question-tag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.tag-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #409eff;
+  color: #fff;
   font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+
+.tag-text {
+  font-size: 12px;
   color: #409eff;
-  background: #ecf5ff;
-  padding: 2px 6px;
-  border-radius: 4px;
-  margin-bottom: 4px;
+  font-weight: 500;
 }
 
 .question-text {
-  display: block;
   font-size: 13px;
   color: #303133;
+  line-height: 1.5;
+  margin: 0;
 }
 
 /* 消息列表 */
 .message-list {
-  max-width: 800px;
-  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
-/* 输入区域 */
-.input-area {
-  border-top: 1px solid #e4e7ed;
-  padding: 16px 24px;
-  background: #fff;
+/* ===== 输入区域 ===== */
+.chat-footer {
+  padding: 16px 32px 24px;
+  flex-shrink: 0;
+}
+
+.chat-footer .input-wrapper {
+  max-width: 860px;
+  margin: 0 auto;
 }
 
 .input-wrapper {
-  max-width: 800px;
-  margin: 0 auto;
-  display: flex;
-  align-items: flex-end;
-  gap: 12px;
+  background: #fff;
+  border-radius: 14px;
+  border: 1px solid #e4e7ed;
+  transition: border-color 0.2s;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 
-.chat-input {
-  flex: 1;
+.input-wrapper:focus-within {
+  border-color: #409eff;
 }
 
 .chat-input :deep(.el-textarea__inner) {
-  border-radius: 12px;
-  padding: 12px 16px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 14px 16px 6px;
   font-size: 14px;
   resize: none;
 }
 
-.input-actions {
-  flex-shrink: 0;
+.input-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 10px 10px;
+}
+
+.input-hint {
+  font-size: 12px;
+  color: #c0c4cc;
+}
+
+.send-btn {
+  border-radius: 16px;
+  padding: 8px 28px;
+  font-size: 14px;
 }
 </style>
