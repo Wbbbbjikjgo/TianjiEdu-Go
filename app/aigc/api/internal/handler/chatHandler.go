@@ -401,7 +401,7 @@ func (h *ChatHandler) handleCommand(ctx context.Context, question string, sendEv
 	q := strings.ToLower(question)
 
 	// ===== 查看Skill列表 =====
-	if (strings.Contains(q, "查看") || strings.Contains(q, "列出") || strings.Contains(q, "显示") || strings.Contains(q, "list") || strings.Contains(q, "多少")) &&
+	if (strings.Contains(q, "查看") || strings.Contains(q, "列出") || strings.Contains(q, "显示") || strings.Contains(q, "list") || strings.Contains(q, "多少") || strings.Contains(q, "有哪些") || strings.Contains(q, "有那些") || strings.Contains(q, "有什么") || strings.Contains(q, "哪些")) &&
 		(strings.Contains(q, "skill") || strings.Contains(q, "技能")) {
 		skills := skill.GetManager().List()
 		sendEvent("thinking", map[string]string{"step": "command", "content": "子Agent: 查询已安装的Skill列表..."})
@@ -429,7 +429,7 @@ func (h *ChatHandler) handleCommand(ctx context.Context, question string, sendEv
 	}
 
 	// ===== 查看工具/MCP列表 =====
-	if (strings.Contains(q, "查看") || strings.Contains(q, "列出") || strings.Contains(q, "显示") || strings.Contains(q, "list") || strings.Contains(q, "什么")) &&
+	if (strings.Contains(q, "查看") || strings.Contains(q, "列出") || strings.Contains(q, "显示") || strings.Contains(q, "list") || strings.Contains(q, "什么") || strings.Contains(q, "哪些") || strings.Contains(q, "那些")) &&
 		(strings.Contains(q, "工具") || strings.Contains(q, "tool") || strings.Contains(q, "mcp")) {
 		sendEvent("thinking", map[string]string{"step": "command", "content": "子Agent: 查询可用工具和MCP列表..."})
 
@@ -584,13 +584,53 @@ func (h *ChatHandler) buildSystemPrompt(agentType agent.AgentType, toolContext s
 帮助学员解答课程、技术、学习相关问题。如果有工具查询结果，请基于真实数据回答。`
 	}
 
-	// 添加可用工具信息（让LLM知道自己能调什么）
-	base += "\n\n你可以使用的工具: " + h.getAvailableToolsDesc()
+	// 加入本系统的Skill/Tool/MCP概念说明（让LLM知道这些是什么）
+	base += `
+
+【本系统能力架构】
+你拥有三层能力：
+1. Skill（技能）: .md指令文件，教你如何处理特定任务的步骤文档。用户可通过"安装 <url>"安装新Skill。
+2. Tool（内部工具）: 调用天机学堂后端接口查询数据（课程搜索、订单查询、用户信息等）。
+3. MCP（外部工具服务器）: 连接外部服务（天气、PDF读取等），用户可通过"添加 mcp <url>"连接。
+
+当用户问"你有什么skill/工具/mcp"时，请基于下方实际列表回答，不要编造。
+`
+
+	// 添加当前实际能力列表
+	base += "\n当前已安装Skill: " + h.getSkillListDesc()
+	base += "\n当前可用Tool: " + h.getAvailableToolsDesc()
+	base += "\n当前MCP服务器: " + h.getMCPListDesc()
 
 	if toolContext != "" {
 		return base + "\n\n以下是工具执行结果和技能指导：\n" + toolContext
 	}
 	return base
+}
+
+// getSkillListDesc 获取Skill列表描述
+func (h *ChatHandler) getSkillListDesc() string {
+	skills := skill.GetManager().List()
+	if len(skills) == 0 {
+		return "无"
+	}
+	var parts []string
+	for _, s := range skills {
+		parts = append(parts, fmt.Sprintf("[%s]%s", s.Name, s.Description))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// getMCPListDesc 获取MCP列表描述
+func (h *ChatHandler) getMCPListDesc() string {
+	servers := skill.GetMCPRegistry().ListServers()
+	if len(servers) == 0 {
+		return "无（未连接任何外部MCP服务器）"
+	}
+	var parts []string
+	for _, s := range servers {
+		parts = append(parts, fmt.Sprintf("[%s]%s(%d个工具)", s.Name, s.Status, len(s.Tools)))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // getAvailableToolsDesc 获取可用工具描述（给LLM看）
