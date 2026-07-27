@@ -46,3 +46,5 @@ Nacos:
   LogDir: /tmp/nacos/log
   CacheDir: /tmp/nacos/cache
   LogLevel: info
+MCP:
+  mcp-server-hotnews: '{"command":"npx","args":["-y","@wopal/mcp-server-hotnews"]}'
