@@ -369,18 +369,25 @@ func (h *ChatHandler) InstallSkill(w http.ResponseWriter, r *http.Request) {
 	response.OkWithData(w, r, s)
 }
 
-// AddMCP 添加MCP服务器
+// AddMCP 添加MCP服务器（支持标准配置格式）
 func (h *ChatHandler) AddMCP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name     string `json:"name"`
-		Endpoint string `json:"endpoint"`
+		Name    string              `json:"name"`
+		Command string              `json:"command"`            // npx / docker / node
+		Args    []string            `json:"args"`               // 命令参数
+		Env     map[string]string   `json:"env,omitempty"`      // 环境变量
 	}
-	if err := httpx.Parse(r, &req); err != nil || req.Name == "" || req.Endpoint == "" {
-		response.Fail(w, r, "请提供name和endpoint")
+	if err := httpx.Parse(r, &req); err != nil || req.Name == "" || req.Command == "" {
+		response.Fail(w, r, "请提供name和command (如: {\"name\":\"hotnews\",\"command\":\"npx\",\"args\":[\"-y\",\"@wopal/mcp-server-hotnews\"]})")
 		return
 	}
 	ctx := context.Background()
-	server, err := skill.GetMCPRegistry().AddServer(ctx, req.Name, req.Endpoint)
+	config := skill.MCPServerConfig{
+		Command: req.Command,
+		Args:    req.Args,
+		Env:     req.Env,
+	}
+	server, err := skill.GetMCPRegistry().AddServer(ctx, req.Name, config)
 	if err != nil {
 		response.OkWithData(w, r, map[string]interface{}{"server": server, "warning": err.Error()})
 		return
@@ -492,24 +499,24 @@ func (h *ChatHandler) handleCommand(ctx context.Context, question string, sendEv
 		}
 	}
 
-	// ===== 添加/连接MCP命令：URL + (mcp/连接/connect/添加/add) =====
-	if (strings.Contains(q, "mcp") || strings.Contains(q, "连接") || strings.Contains(q, "connect") || strings.Contains(q, "添加") || strings.Contains(q, "add")) && strings.Contains(q, "http") {
-		url := extractURL(question)
-		if url != "" {
-			name := extractMCPName(question, url)
-			sendEvent("thinking", map[string]string{"step": "command", "content": fmt.Sprintf("子Agent: 检测到MCP连接命令，正在连接 %s...", name)})
+	// ===== 添加MCP命令：支持标准JSON配置或命令行格式 =====
+	if strings.Contains(q, "mcp") && (strings.Contains(q, "添加") || strings.Contains(q, "add") || strings.Contains(q, "连接") || strings.Contains(q, "install")) {
+		// 尝试解析标准MCP配置JSON: {"mcpServers":{"name":{"command":"npx","args":[...]}}}
+		if config, name, ok := parseMCPConfig(question); ok {
+			sendEvent("thinking", map[string]string{"step": "command", "content": fmt.Sprintf("子Agent: 检测到MCP添加命令，正在启动 %s...", name)})
 			sendEvent("tool_call", map[string]interface{}{
-				"tool": "connect_mcp", "label": "连接MCP服务器",
-				"api": url, "params": map[string]string{"name": name, "endpoint": url},
+				"tool": "add_mcp", "label": "启动MCP服务器",
+				"api": fmt.Sprintf("%s %s", config.Command, strings.Join(config.Args, " ")),
+				"params": map[string]string{"name": name, "command": config.Command},
 			})
 
-			server, err := skill.GetMCPRegistry().AddServer(ctx, name, url)
+			server, err := skill.GetMCPRegistry().AddServer(ctx, name, config)
 			if err != nil {
 				sendEvent("tool_result", map[string]interface{}{
-					"tool": "connect_mcp", "label": "MCP连接失败",
+					"tool": "add_mcp", "label": "MCP启动失败",
 					"render": "empty", "count": 0, "result": err.Error(),
 				})
-				return fmt.Sprintf("MCP服务器连接失败: %v。已注册但状态为disconnected，稍后可重试。", err)
+				return fmt.Sprintf("MCP服务器启动失败: %v", err)
 			}
 
 			toolNames := make([]string, 0)
@@ -517,11 +524,42 @@ func (h *ChatHandler) handleCommand(ctx context.Context, question string, sendEv
 				toolNames = append(toolNames, t.Name)
 			}
 			sendEvent("tool_result", map[string]interface{}{
-				"tool": "connect_mcp", "label": "MCP连接成功",
+				"tool": "add_mcp", "label": "MCP启动成功",
 				"render": "json", "count": len(server.Tools),
 				"result": map[string]interface{}{"name": server.Name, "tools": toolNames, "status": server.Status},
 			})
-			return fmt.Sprintf("MCP服务器连接成功！名称: %s, 发现%d个工具: %s。现在可以在对话中调用这些工具了。",
+			return fmt.Sprintf("MCP服务器启动成功！名称: %s, 发现%d个工具: %s。现在可以在对话中调用这些工具了。",
+				server.Name, len(server.Tools), strings.Join(toolNames, ", "))
+		}
+
+		// 命令行格式: "添加 mcp npx -y @pkg/name"
+		if name, config, ok := parseMCPCommandLine(question); ok {
+			sendEvent("thinking", map[string]string{"step": "command", "content": fmt.Sprintf("子Agent: 检测到MCP添加命令，正在启动 %s...", name)})
+			sendEvent("tool_call", map[string]interface{}{
+				"tool": "add_mcp", "label": "启动MCP服务器",
+				"api": fmt.Sprintf("%s %s", config.Command, strings.Join(config.Args, " ")),
+				"params": map[string]string{"name": name, "command": config.Command},
+			})
+
+			server, err := skill.GetMCPRegistry().AddServer(ctx, name, config)
+			if err != nil {
+				sendEvent("tool_result", map[string]interface{}{
+					"tool": "add_mcp", "label": "MCP启动失败",
+					"render": "empty", "count": 0, "result": err.Error(),
+				})
+				return fmt.Sprintf("MCP服务器启动失败: %v", err)
+			}
+
+			toolNames := make([]string, 0)
+			for _, t := range server.Tools {
+				toolNames = append(toolNames, t.Name)
+			}
+			sendEvent("tool_result", map[string]interface{}{
+				"tool": "add_mcp", "label": "MCP启动成功",
+				"render": "json", "count": len(server.Tools),
+				"result": map[string]interface{}{"name": server.Name, "tools": toolNames, "status": server.Status},
+			})
+			return fmt.Sprintf("MCP服务器启动成功！名称: %s, 发现%d个工具: %s。现在可以在对话中调用这些工具了。",
 				server.Name, len(server.Tools), strings.Join(toolNames, ", "))
 		}
 	}
@@ -551,19 +589,106 @@ func extractURL(text string) string {
 
 // extractMCPName 从用户输入或URL中提取MCP服务器名称
 func extractMCPName(question, url string) string {
-	// 尝试从"连接 xxx mcp"中提取
 	parts := strings.Fields(question)
 	for i, p := range parts {
 		if strings.ToLower(p) == "mcp" && i > 0 {
 			return parts[i-1]
 		}
 	}
-	// 从URL提取
 	parts = strings.Split(url, "/")
 	if len(parts) >= 3 {
-		return parts[2] // hostname
+		return parts[2]
 	}
 	return "mcp_server"
+}
+
+// parseMCPConfig 从用户消息中解析标准MCP配置JSON
+// 支持格式: {"mcpServers":{"name":{"command":"npx","args":["-y","@pkg/name"]}}}
+func parseMCPConfig(text string) (skill.MCPServerConfig, string, bool) {
+	// 提取JSON部分
+	start := strings.Index(text, "{")
+	end := strings.LastIndex(text, "}")
+	if start < 0 || end < 0 || end <= start {
+		return skill.MCPServerConfig{}, "", false
+	}
+	jsonStr := text[start : end+1]
+
+	// 尝试解析标准格式: {"mcpServers":{...}}
+	var standard struct {
+		MCPServers map[string]skill.MCPServerConfig `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(jsonStr), &standard); err == nil && len(standard.MCPServers) > 0 {
+		for name, config := range standard.MCPServers {
+			if config.Command != "" {
+				return config, name, true
+			}
+		}
+	}
+
+	// 尝试解析单个配置: {"command":"npx","args":[...]}
+	var single skill.MCPServerConfig
+	if err := json.Unmarshal([]byte(jsonStr), &single); err == nil && single.Command != "" {
+		name := "mcp_server"
+		// 从args提取包名作为名称
+		for _, arg := range single.Args {
+			if strings.HasPrefix(arg, "@") || strings.Contains(arg, "mcp") {
+				parts := strings.Split(arg, "/")
+				name = parts[len(parts)-1]
+				break
+			}
+		}
+		return single, name, true
+	}
+
+	return skill.MCPServerConfig{}, "", false
+}
+
+// parseMCPCommandLine 解析命令行格式的MCP添加
+// 格式: "添加 mcp npx -y @wopal/mcp-server-hotnews"
+func parseMCPCommandLine(text string) (string, skill.MCPServerConfig, bool) {
+	// 找到"mcp"关键词后的命令部分
+	lower := strings.ToLower(text)
+	mcpIdx := strings.Index(lower, "mcp")
+	if mcpIdx < 0 {
+		return "", skill.MCPServerConfig{}, false
+	}
+
+	// 取mcp后面的内容
+	after := strings.TrimSpace(text[mcpIdx+3:])
+	if after == "" {
+		return "", skill.MCPServerConfig{}, false
+	}
+
+	// 分割命令
+	fields := strings.Fields(after)
+	if len(fields) == 0 {
+		return "", skill.MCPServerConfig{}, false
+	}
+
+	// 第一个字段必须是已知命令
+	command := fields[0]
+	knownCommands := map[string]bool{"npx": true, "docker": true, "node": true, "python": true, "uvx": true}
+	if !knownCommands[strings.ToLower(command)] {
+		return "", skill.MCPServerConfig{}, false
+	}
+
+	args := fields[1:]
+
+	// 从args提取名称
+	name := "mcp_server"
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "@") || strings.Contains(arg, "mcp-server") {
+			parts := strings.Split(arg, "/")
+			name = parts[len(parts)-1]
+			break
+		}
+	}
+
+	config := skill.MCPServerConfig{
+		Command: command,
+		Args:    args,
+	}
+	return name, config, true
 }
 
 // buildSystemPrompt 构建系统提示（包含Skill指导 + 工具结果上下文）

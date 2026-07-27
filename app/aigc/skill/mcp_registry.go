@@ -8,12 +8,19 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
+// MCPServerConfig MCP服务器配置（标准格式，兼容Cline/Claude Desktop）
+type MCPServerConfig struct {
+	Command string            `json:"command"`           // 启动命令: npx / docker / node
+	Args    []string          `json:"args"`              // 命令参数
+	Env     map[string]string `json:"env,omitempty"`     // 环境变量
+}
+
 // MCPServer 已连接的MCP服务器信息
 type MCPServer struct {
-	Name     string      `json:"name"`
-	Endpoint string      `json:"endpoint"`
-	Status   string      `json:"status"` // connected / disconnected
-	Tools    []MCPToolInfo `json:"tools"`
+	Name    string        `json:"name"`
+	Config  MCPServerConfig `json:"config"`
+	Status  string        `json:"status"` // running / stopped / error
+	Tools   []MCPToolInfo `json:"tools"`
 }
 
 // MCPRegistry MCP服务器注册表（动态管理外部工具服务器）
@@ -42,36 +49,63 @@ func GetMCPRegistry() *MCPRegistry {
 	return globalMCPRegistry
 }
 
-// AddServer 添加并连接MCP服务器（运行时动态添加）
-func (r *MCPRegistry) AddServer(ctx context.Context, name, endpoint string) (*MCPServer, error) {
-	client := NewMCPClient(name, endpoint)
+// AddServer 添加并启动MCP服务器（子进程模式）
+func (r *MCPRegistry) AddServer(ctx context.Context, name string, config MCPServerConfig) (*MCPServer, error) {
+	// 如果已存在，先停止
+	if old, ok := r.servers[name]; ok {
+		old.client.Stop()
+	}
 
-	// 尝试连接并发现工具
-	tools, err := client.ListTools(ctx)
-	if err != nil {
-		// 连接失败也注册（标记为disconnected），后续可重试
+	client := NewMCPClient(name, config.Command, config.Args, config.Env)
+
+	// 启动子进程
+	if err := client.Start(ctx); err != nil {
 		entry := &mcpServerEntry{
 			info: MCPServer{
-				Name:     name,
-				Endpoint: endpoint,
-				Status:   "disconnected",
-				Tools:    []MCPToolInfo{},
+				Name:   name,
+				Config: config,
+				Status: "error",
+				Tools:  []MCPToolInfo{},
 			},
 			client: client,
 		}
 		r.mu.Lock()
 		r.servers[name] = entry
 		r.mu.Unlock()
-		logx.Infof("[MCP] 注册服务器 %s (%s) - 连接失败: %v", name, endpoint, err)
-		return &entry.info, fmt.Errorf("连接失败: %w", err)
+		return &entry.info, fmt.Errorf("启动失败: %w", err)
+	}
+
+	// 初始化握手
+	if err := client.Initialize(ctx); err != nil {
+		client.Stop()
+		entry := &mcpServerEntry{
+			info: MCPServer{
+				Name:   name,
+				Config: config,
+				Status: "error",
+				Tools:  []MCPToolInfo{},
+			},
+			client: client,
+		}
+		r.mu.Lock()
+		r.servers[name] = entry
+		r.mu.Unlock()
+		return &entry.info, fmt.Errorf("初始化失败: %w", err)
+	}
+
+	// 发现工具
+	tools, err := client.ListTools(ctx)
+	if err != nil {
+		tools = []MCPToolInfo{}
+		logx.Errorf("[MCP] 发现工具失败[%s]: %v", name, err)
 	}
 
 	entry := &mcpServerEntry{
 		info: MCPServer{
-			Name:     name,
-			Endpoint: endpoint,
-			Status:   "connected",
-			Tools:    tools,
+			Name:   name,
+			Config: config,
+			Status: "running",
+			Tools:  tools,
 		},
 		client: client,
 	}
@@ -80,20 +114,35 @@ func (r *MCPRegistry) AddServer(ctx context.Context, name, endpoint string) (*MC
 	r.servers[name] = entry
 	r.mu.Unlock()
 
-	logx.Infof("[MCP] 连接服务器 %s (%s) - 发现 %d 个工具", name, endpoint, len(tools))
+	logx.Infof("[MCP] 启动服务器 %s (%s %v) - 发现 %d 个工具", name, config.Command, config.Args, len(tools))
 	return &entry.info, nil
 }
 
-// RemoveServer 移除MCP服务器
+// RemoveServer 停止并移除MCP服务器
 func (r *MCPRegistry) RemoveServer(name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.servers[name]; !ok {
+
+	entry, ok := r.servers[name]
+	if !ok {
 		return fmt.Errorf("MCP服务器不存在: %s", name)
 	}
+
+	entry.client.Stop()
 	delete(r.servers, name)
 	logx.Infof("[MCP] 移除服务器: %s", name)
 	return nil
+}
+
+// StopAll 停止所有MCP服务器（服务关闭时调用）
+func (r *MCPRegistry) StopAll() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for name, entry := range r.servers {
+		entry.client.Stop()
+		logx.Infof("[MCP] 停止服务器: %s", name)
+	}
 }
 
 // ListServers 列出所有MCP服务器
@@ -116,7 +165,7 @@ func (r *MCPRegistry) HasServer(name string) bool {
 	return ok
 }
 
-// CallTool 调用MCP工具（自动路由到对应服务器）
+// CallTool 调用MCP工具
 func (r *MCPRegistry) CallTool(ctx context.Context, serverName, toolName string, args map[string]interface{}) (interface{}, error) {
 	r.mu.RLock()
 	entry, ok := r.servers[serverName]
@@ -125,27 +174,21 @@ func (r *MCPRegistry) CallTool(ctx context.Context, serverName, toolName string,
 	if !ok {
 		return nil, fmt.Errorf("MCP服务器不存在: %s", serverName)
 	}
-	if entry.info.Status != "connected" {
-		// 尝试重连
-		tools, err := entry.client.ListTools(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("MCP服务器 %s 未连接", serverName)
-		}
-		entry.info.Status = "connected"
-		entry.info.Tools = tools
+	if entry.info.Status != "running" {
+		return nil, fmt.Errorf("MCP服务器[%s]未运行(状态: %s)", serverName, entry.info.Status)
 	}
 
 	return entry.client.CallTool(ctx, toolName, args)
 }
 
-// GetAllTools 获取所有MCP服务器的所有工具（给子Agent看）
+// GetAllTools 获取所有MCP服务器的所有工具
 func (r *MCPRegistry) GetAllTools() []ToolDescription {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	var tools []ToolDescription
 	for _, entry := range r.servers {
-		if entry.info.Status != "connected" {
+		if entry.info.Status != "running" {
 			continue
 		}
 		for _, t := range entry.info.Tools {
@@ -172,10 +215,10 @@ func (r *MCPRegistry) FindTool(question string) []ToolDescription {
 	return matched
 }
 
-// ToolDescription 工具描述（统一的工具信息格式）
+// ToolDescription 工具描述
 type ToolDescription struct {
-	Server      string `json:"server"`      // 所属服务器（internal / mcp名称）
-	Name        string `json:"name"`        // 工具名
-	Description string `json:"description"` // 描述
-	Type        string `json:"type"`        // internal / mcp
+	Server      string `json:"server"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Type        string `json:"type"` // internal / mcp
 }
