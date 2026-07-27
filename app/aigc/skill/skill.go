@@ -14,23 +14,31 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// Skill 是一个 .md 指令文件，教子Agent如何完成特定任务
-// 例如：课程推荐流程.md、购买引导.md、代码审查.md
+// Skill 是一个完整的技能目录包
+// 目录结构:
+//
+//	skill-name/
+//	├── SKILL.md       ← 主指令文件（必须）
+//	├── scripts/       ← 脚本文件（可选）
+//	├── assets/        ← 模板/资源（可选）
+//	└── ...            ← 其他文件
 type Skill struct {
-	Name        string `json:"name"`        // 技能名称（文件名去掉.md）
-	FileName    string `json:"fileName"`    // 文件名
-	Description string `json:"description"` // 描述（从md第一行提取）
-	Content     string `json:"content"`     // 完整md内容
-	Source      string `json:"source"`      // 来源（url / local）
-	InstalledAt int64  `json:"installedAt"` // 安装时间
+	Name        string   `json:"name"`        // 技能名称（目录名）
+	DirPath     string   `json:"dirPath"`     // 目录绝对路径
+	Description string   `json:"description"` // 描述（从SKILL.md提取）
+	Content     string   `json:"content"`     // SKILL.md完整内容
+	Files       []string `json:"files"`       // 目录下所有文件列表
+	Scripts     []string `json:"scripts"`     // scripts/目录下的脚本文件
+	Source      string   `json:"source"`      // 来源（url / local）
+	InstalledAt int64    `json:"installedAt"` // 安装时间
 }
 
-// Manager 技能管理器（管理.md技能文件的安装、列表、读取、删除）
+// Manager 技能管理器（管理技能目录的安装、列表、读取、删除）
 type Manager struct {
-	mu       sync.RWMutex
-	dataDir  string
-	skills   map[string]*Skill
-	client   *http.Client
+	mu      sync.RWMutex
+	dataDir string
+	skills  map[string]*Skill
+	client  *http.Client
 }
 
 var globalManager *Manager
@@ -38,9 +46,8 @@ var globalManager *Manager
 // InitManager 初始化技能管理器
 func InitManager(dataDir string) *Manager {
 	if dataDir == "" {
-		dataDir = "app/aigc/skills/data"
+		dataDir = "app/aigc/skills"
 	}
-	// 确保目录存在
 	os.MkdirAll(dataDir, 0755)
 
 	m := &Manager{
@@ -50,7 +57,6 @@ func InitManager(dataDir string) *Manager {
 	}
 	globalManager = m
 
-	// 加载已有的技能文件
 	m.loadFromDisk()
 	return m
 }
@@ -60,36 +66,99 @@ func GetManager() *Manager {
 	return globalManager
 }
 
-// loadFromDisk 从磁盘加载所有.md技能文件
+// loadFromDisk 扫描skills目录，加载所有包含SKILL.md的子目录
 func (m *Manager) loadFromDisk() {
-	files, err := os.ReadDir(m.dataDir)
+	entries, err := os.ReadDir(m.dataDir)
 	if err != nil {
 		return
 	}
-	for _, f := range files {
-		if f.IsDir() || !strings.HasSuffix(f.Name(), ".md") {
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			// 兼容旧版: 单独的.md文件也加载
+			if strings.HasSuffix(entry.Name(), ".md") {
+				m.loadLegacyMdFile(entry.Name())
+			}
 			continue
 		}
-		content, err := os.ReadFile(filepath.Join(m.dataDir, f.Name()))
+
+		// 检查目录内是否有SKILL.md
+		skillMdPath := filepath.Join(m.dataDir, entry.Name(), "SKILL.md")
+		if _, err := os.Stat(skillMdPath); os.IsNotExist(err) {
+			continue // 没有SKILL.md，跳过
+		}
+
+		s, err := m.loadSkillDir(entry.Name())
 		if err != nil {
+			logx.Errorf("[Skill] 加载技能目录失败 %s: %v", entry.Name(), err)
 			continue
 		}
-		name := strings.TrimSuffix(f.Name(), ".md")
-		m.skills[name] = &Skill{
-			Name:        name,
-			FileName:    f.Name(),
-			Description: extractDescription(string(content)),
-			Content:     string(content),
-			Source:      "local",
-			InstalledAt: time.Now().UnixMilli(),
-		}
+		m.skills[s.Name] = s
 	}
-	logx.Infof("[Skill] 从磁盘加载了 %d 个技能文件", len(m.skills))
+
+	logx.Infof("[Skill] 从磁盘加载了 %d 个技能", len(m.skills))
 }
 
-// InstallFromURL 从URL安装技能（下载.md文件）
+// loadSkillDir 加载一个技能目录
+func (m *Manager) loadSkillDir(dirName string) (*Skill, error) {
+	dirPath := filepath.Join(m.dataDir, dirName)
+	skillMdPath := filepath.Join(dirPath, "SKILL.md")
+
+	content, err := os.ReadFile(skillMdPath)
+	if err != nil {
+		return nil, err
+	}
+
+	s := &Skill{
+		Name:        dirName,
+		DirPath:     dirPath,
+		Description: extractDescription(string(content)),
+		Content:     string(content),
+		Files:       make([]string, 0),
+		Scripts:     make([]string, 0),
+		Source:      "local",
+		InstalledAt: time.Now().UnixMilli(),
+	}
+
+	// 扫描目录内所有文件
+	filepath.Walk(dirPath, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return nil
+		}
+		relPath, _ := filepath.Rel(dirPath, path)
+		s.Files = append(s.Files, relPath)
+
+		// 识别脚本文件
+		if strings.HasPrefix(relPath, "scripts") || strings.HasPrefix(relPath, "scripts/") {
+			s.Scripts = append(s.Scripts, relPath)
+		}
+		return nil
+	})
+
+	return s, nil
+}
+
+// loadLegacyMdFile 兼容旧版单独.md文件
+func (m *Manager) loadLegacyMdFile(fileName string) {
+	content, err := os.ReadFile(filepath.Join(m.dataDir, fileName))
+	if err != nil {
+		return
+	}
+	name := strings.TrimSuffix(fileName, ".md")
+	m.skills[name] = &Skill{
+		Name:        name,
+		DirPath:     filepath.Join(m.dataDir, fileName),
+		Description: extractDescription(string(content)),
+		Content:     string(content),
+		Files:       []string{fileName},
+		Scripts:     nil,
+		Source:      "local",
+		InstalledAt: time.Now().UnixMilli(),
+	}
+}
+
+// InstallFromURL 从URL安装技能（下载.md文件，创建目录结构）
 func (m *Manager) InstallFromURL(ctx context.Context, url string) (*Skill, error) {
-	// 下载内容
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("创建请求失败: %w", err)
@@ -110,8 +179,6 @@ func (m *Manager) InstallFromURL(ctx context.Context, url string) (*Skill, error
 	}
 
 	content := string(body)
-
-	// 从URL或内容中提取技能名称
 	name := extractNameFromURL(url)
 	if name == "" {
 		name = extractNameFromContent(content)
@@ -123,23 +190,32 @@ func (m *Manager) InstallFromURL(ctx context.Context, url string) (*Skill, error
 	return m.Install(name, content, url)
 }
 
-// Install 安装技能（保存.md文件）
+// Install 安装技能（创建目录 + 写入SKILL.md）
 func (m *Manager) Install(name, content, source string) (*Skill, error) {
-	// 清理名称
 	name = sanitizeName(name)
-	fileName := name + ".md"
 
-	// 写入磁盘
-	filePath := filepath.Join(m.dataDir, fileName)
-	if err := os.WriteFile(filePath, []byte(content), 0644); err != nil {
-		return nil, fmt.Errorf("保存技能文件失败: %w", err)
+	// 创建技能目录
+	skillDir := filepath.Join(m.dataDir, name)
+	if err := os.MkdirAll(skillDir, 0755); err != nil {
+		return nil, fmt.Errorf("创建技能目录失败: %w", err)
 	}
+
+	// 写入SKILL.md
+	skillMdPath := filepath.Join(skillDir, "SKILL.md")
+	if err := os.WriteFile(skillMdPath, []byte(content), 0644); err != nil {
+		return nil, fmt.Errorf("保存SKILL.md失败: %w", err)
+	}
+
+	// 创建scripts目录（预留）
+	os.MkdirAll(filepath.Join(skillDir, "scripts"), 0755)
 
 	skill := &Skill{
 		Name:        name,
-		FileName:    fileName,
+		DirPath:     skillDir,
 		Description: extractDescription(content),
 		Content:     content,
+		Files:       []string{"SKILL.md"},
+		Scripts:     nil,
 		Source:      source,
 		InstalledAt: time.Now().UnixMilli(),
 	}
@@ -148,7 +224,7 @@ func (m *Manager) Install(name, content, source string) (*Skill, error) {
 	m.skills[name] = skill
 	m.mu.Unlock()
 
-	logx.Infof("[Skill] 安装技能: %s (来源: %s)", name, source)
+	logx.Infof("[Skill] 安装技能: %s -> %s (来源: %s)", name, skillDir, source)
 	return skill, nil
 }
 
@@ -159,11 +235,12 @@ func (m *Manager) List() []*Skill {
 
 	list := make([]*Skill, 0, len(m.skills))
 	for _, s := range m.skills {
-		// 列表不返回完整内容（节省带宽）
 		list = append(list, &Skill{
 			Name:        s.Name,
-			FileName:    s.FileName,
+			DirPath:     s.DirPath,
 			Description: s.Description,
+			Files:       s.Files,
+			Scripts:     s.Scripts,
 			Source:      s.Source,
 			InstalledAt: s.InstalledAt,
 		})
@@ -179,7 +256,7 @@ func (m *Manager) Get(name string) (*Skill, bool) {
 	return s, ok
 }
 
-// Delete 删除技能
+// Delete 删除技能（删除整个目录）
 func (m *Manager) Delete(name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -189,13 +266,13 @@ func (m *Manager) Delete(name string) error {
 		return fmt.Errorf("技能不存在: %s", name)
 	}
 
-	os.Remove(filepath.Join(m.dataDir, s.FileName))
+	os.RemoveAll(s.DirPath)
 	delete(m.skills, name)
 	logx.Infof("[Skill] 删除技能: %s", name)
 	return nil
 }
 
-// MatchSkills 根据用户问题匹配相关技能（关键词匹配）
+// MatchSkills 根据用户问题匹配相关技能
 func (m *Manager) MatchSkills(question string) []*Skill {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -203,7 +280,6 @@ func (m *Manager) MatchSkills(question string) []*Skill {
 	var matched []*Skill
 	q := strings.ToLower(question)
 	for _, s := range m.skills {
-		// 检查技能名称和描述中的关键词
 		if strings.Contains(q, strings.ToLower(s.Name)) ||
 			containsAnyKeyword(q, s.Content) {
 			matched = append(matched, s)
@@ -212,7 +288,7 @@ func (m *Manager) MatchSkills(question string) []*Skill {
 	return matched
 }
 
-// GetRelevantContent 获取与问题相关的技能指导内容（给子Agent看）
+// GetRelevantContent 获取与问题相关的技能指导内容
 func (m *Manager) GetRelevantContent(question string) string {
 	matched := m.MatchSkills(question)
 	if len(matched) == 0 {
@@ -233,7 +309,6 @@ func extractDescription(content string) string {
 	lines := strings.Split(content, "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		// 跳过标题和空行
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "---") {
 			continue
 		}
@@ -246,7 +321,6 @@ func extractDescription(content string) string {
 }
 
 func extractNameFromURL(url string) string {
-	// 从URL路径中提取文件名
 	parts := strings.Split(url, "/")
 	if len(parts) == 0 {
 		return ""
@@ -254,7 +328,6 @@ func extractNameFromURL(url string) string {
 	last := parts[len(parts)-1]
 	last = strings.TrimSuffix(last, ".md")
 	last = strings.TrimSuffix(last, ".markdown")
-	// 去掉查询参数
 	if idx := strings.Index(last, "?"); idx > 0 {
 		last = last[:idx]
 	}
@@ -274,7 +347,6 @@ func extractNameFromContent(content string) string {
 }
 
 func sanitizeName(name string) string {
-	// 只保留字母、数字、中文、下划线、连字符
 	name = strings.ReplaceAll(name, " ", "-")
 	name = strings.ReplaceAll(name, "/", "-")
 	name = strings.ReplaceAll(name, "\\", "-")
@@ -285,7 +357,6 @@ func sanitizeName(name string) string {
 }
 
 func containsAnyKeyword(question, content string) bool {
-	// 从内容中提取关键词进行匹配
 	keywords := []string{"推荐", "购买", "课程", "订单", "学习", "考试", "复习", "代码", "部署", "搜索"}
 	for _, kw := range keywords {
 		if strings.Contains(content, kw) && strings.Contains(question, kw) {
