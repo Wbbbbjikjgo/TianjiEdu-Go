@@ -81,11 +81,10 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 设置SSE头
+	// 设置SSE头（CORS 由网关统一处理，这里不再重复设置 Access-Control-Allow-Origin，避免重复头导致浏览器 CORS 拒绝）
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 
 	conversationId := req.ConversationId
 	if conversationId == "" {
@@ -110,13 +109,23 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var fullAnswer string
-	for chunk := range streamCh {
-		fullAnswer += chunk
-		data, _ := json.Marshal(map[string]string{"content": chunk})
-		fmt.Fprintf(w, "data: %s\n\n", string(data))
+	flush := func() {
+		// 客户端断开时 Flush 可能 panic（底层连接已回收），用 recover 保护
+		defer func() { _ = recover() }()
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
 		}
+	}
+
+	for chunk := range streamCh {
+		// 客户端已断开则停止输出
+		if r.Context().Err() != nil {
+			break
+		}
+		fullAnswer += chunk
+		data, _ := json.Marshal(map[string]string{"content": chunk})
+		fmt.Fprintf(w, "data: %s\n\n", string(data))
+		flush()
 	}
 
 	// 持久化到MongoDB + 更新会话（子智能体已保存Redis记忆）
@@ -125,7 +134,9 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		h.updateSession(ctx, conversationId, req.Question)
 	}
 
+	flush()
 	fmt.Fprintf(w, "data: [DONE]\n\n")
+	flush()
 }
 
 // SessionList 获取会话列表
@@ -266,17 +277,8 @@ func (h *ChatHandler) updateSession(ctx context.Context, conversationId, questio
 		},
 	}
 
+	// upsert 已在新会话时自动创建文档（$setOnInsert），无需再手动 InsertOne，否则会产生重复会话
 	opts := options.Update().SetUpsert(true)
-	result, err := collection.UpdateOne(ctx, filter, update, opts)
-	if err != nil || result.UpsertedCount > 0 {
-		// 新会话
-		session := model.Session{
-			ConversationId: conversationId,
-			Title:          title,
-			CreateTime:     now,
-			UpdateTime:     now,
-		}
-		collection.InsertOne(ctx, session)
-	}
+	_, _ = collection.UpdateOne(ctx, filter, update, opts)
 }
 
