@@ -395,13 +395,77 @@ func (h *ChatHandler) AddMCP(w http.ResponseWriter, r *http.Request) {
 
 type sendEventFn func(eventType string, data interface{})
 
-// handleCommand 检测并处理管理命令（安装skill/连接MCP）
+// handleCommand 检测并处理管理命令（安装skill/连接MCP/查看列表）
 // 返回 "" 表示不是命令，返回非空表示命令结果（给LLM生成回答）
 func (h *ChatHandler) handleCommand(ctx context.Context, question string, sendEvent sendEventFn) string {
 	q := strings.ToLower(question)
 
-	// 检测安装Skill命令：包含URL + (安装/install/skill)
-	if (strings.Contains(q, "安装") || strings.Contains(q, "install")) && strings.Contains(q, "http") {
+	// ===== 查看Skill列表 =====
+	if (strings.Contains(q, "查看") || strings.Contains(q, "列出") || strings.Contains(q, "显示") || strings.Contains(q, "list") || strings.Contains(q, "多少")) &&
+		(strings.Contains(q, "skill") || strings.Contains(q, "技能")) {
+		skills := skill.GetManager().List()
+		sendEvent("thinking", map[string]string{"step": "command", "content": "子Agent: 查询已安装的Skill列表..."})
+
+		items := make([]map[string]interface{}, 0)
+		for _, s := range skills {
+			items = append(items, map[string]interface{}{
+				"name": s.Name, "description": s.Description, "source": s.Source,
+			})
+		}
+		sendEvent("tool_result", map[string]interface{}{
+			"tool": "list_skills", "label": "Skill列表",
+			"render": "json", "count": len(skills), "result": items,
+		})
+
+		if len(skills) == 0 {
+			return "当前没有安装任何Skill。可以通过发送\"安装 <url>\"来安装.md技能文件。"
+		}
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("当前已安装 %d 个Skill:\n", len(skills)))
+		for i, s := range skills {
+			sb.WriteString(fmt.Sprintf("%d. %s - %s (来源: %s)\n", i+1, s.Name, s.Description, s.Source))
+		}
+		return sb.String()
+	}
+
+	// ===== 查看工具/MCP列表 =====
+	if (strings.Contains(q, "查看") || strings.Contains(q, "列出") || strings.Contains(q, "显示") || strings.Contains(q, "list") || strings.Contains(q, "什么")) &&
+		(strings.Contains(q, "工具") || strings.Contains(q, "tool") || strings.Contains(q, "mcp")) {
+		sendEvent("thinking", map[string]string{"step": "command", "content": "子Agent: 查询可用工具和MCP列表..."})
+
+		tools := skill.GetToolRegistry().ListTools()
+		mcpServers := skill.GetMCPRegistry().ListServers()
+		mcpTools := skill.GetMCPRegistry().GetAllTools()
+
+		var sb strings.Builder
+		sb.WriteString(fmt.Sprintf("内部工具(%d个):\n", len(tools)))
+		for _, t := range tools {
+			sb.WriteString(fmt.Sprintf("- %s: %s\n", t.Name, t.Description))
+		}
+		sb.WriteString(fmt.Sprintf("\nMCP服务器(%d个):\n", len(mcpServers)))
+		if len(mcpServers) == 0 {
+			sb.WriteString("- 无（可通过\"添加 mcp <url>\"连接外部工具服务器）\n")
+		}
+		for _, s := range mcpServers {
+			sb.WriteString(fmt.Sprintf("- %s [%s] (%d个工具)\n", s.Name, s.Status, len(s.Tools)))
+		}
+		if len(mcpTools) > 0 {
+			sb.WriteString("\nMCP工具:\n")
+			for _, t := range mcpTools {
+				sb.WriteString(fmt.Sprintf("- %s:%s: %s\n", t.Server, t.Name, t.Description))
+			}
+		}
+
+		sendEvent("tool_result", map[string]interface{}{
+			"tool": "list_tools", "label": "工具列表",
+			"render": "json", "count": len(tools) + len(mcpTools),
+			"result": map[string]interface{}{"tools": len(tools), "mcpServers": len(mcpServers), "mcpTools": len(mcpTools)},
+		})
+		return sb.String()
+	}
+
+	// ===== 安装Skill命令：URL + (安装/install/skill/加载) =====
+	if (strings.Contains(q, "安装") || strings.Contains(q, "install") || strings.Contains(q, "加载")) && strings.Contains(q, "http") {
 		url := extractURL(question)
 		if url != "" {
 			sendEvent("thinking", map[string]string{"step": "command", "content": "子Agent: 检测到Skill安装命令，正在下载..."})
@@ -428,11 +492,10 @@ func (h *ChatHandler) handleCommand(ctx context.Context, question string, sendEv
 		}
 	}
 
-	// 检测连接MCP命令：包含URL + (mcp/连接/connect/工具)
-	if (strings.Contains(q, "mcp") || strings.Contains(q, "连接") || strings.Contains(q, "connect")) && strings.Contains(q, "http") {
+	// ===== 添加/连接MCP命令：URL + (mcp/连接/connect/添加/add) =====
+	if (strings.Contains(q, "mcp") || strings.Contains(q, "连接") || strings.Contains(q, "connect") || strings.Contains(q, "添加") || strings.Contains(q, "add")) && strings.Contains(q, "http") {
 		url := extractURL(question)
 		if url != "" {
-			// 从URL提取名称
 			name := extractMCPName(question, url)
 			sendEvent("thinking", map[string]string{"step": "command", "content": fmt.Sprintf("子Agent: 检测到MCP连接命令，正在连接 %s...", name)})
 			sendEvent("tool_call", map[string]interface{}{

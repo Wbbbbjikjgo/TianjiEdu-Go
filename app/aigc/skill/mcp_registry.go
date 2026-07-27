@@ -108,6 +108,14 @@ func (r *MCPRegistry) ListServers() []MCPServer {
 	return list
 }
 
+// HasServer 检查MCP服务器是否存在
+func (r *MCPRegistry) HasServer(name string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	_, ok := r.servers[name]
+	return ok
+}
+
 // CallTool 调用MCP工具（自动路由到对应服务器）
 func (r *MCPRegistry) CallTool(ctx context.Context, serverName, toolName string, args map[string]interface{}) (interface{}, error) {
 	r.mu.RLock()

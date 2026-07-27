@@ -153,6 +153,8 @@ func (e *ReActExecutor) buildCapabilitySummary() string {
 		for _, s := range skills {
 			sb.WriteString(fmt.Sprintf("- %s: %s\n", s.Name, s.Description))
 		}
+	} else {
+		sb.WriteString("可用Skill: 无\n")
 	}
 
 	// 内部工具列表
@@ -164,18 +166,17 @@ func (e *ReActExecutor) buildCapabilitySummary() string {
 		}
 	}
 
-	// MCP工具列表
+	// MCP工具列表（明确告知是否有）
 	mcpTools := e.mcpRegistry.GetAllTools()
 	if len(mcpTools) > 0 {
 		sb.WriteString("可用MCP(外部工具):\n")
 		for _, t := range mcpTools {
 			sb.WriteString(fmt.Sprintf("- %s:%s: %s\n", t.Server, t.Name, t.Description))
 		}
+	} else {
+		sb.WriteString("可用MCP: 无（没有连接任何外部MCP服务器，不要编造MCP工具）\n")
 	}
 
-	if sb.Len() == 0 {
-		return "无可用工具"
-	}
 	return sb.String()
 }
 
@@ -183,6 +184,7 @@ func (e *ReActExecutor) buildCapabilitySummary() string {
 func (e *ReActExecutor) llmPlan(ctx context.Context, question, capabilities string) ([]PlanStep, error) {
 	planPrompt := fmt.Sprintf(`你是一个任务规划器。根据用户问题，决定需要加载什么Skill、调用什么Tool来完成。
 
+以下是当前系统中实际可用的能力（只能使用这些，绝对不能编造不存在的工具）:
 %s
 
 用户问题: %s
@@ -190,11 +192,13 @@ func (e *ReActExecutor) llmPlan(ctx context.Context, question, capabilities stri
 请返回JSON格式的执行计划（最多%d步），格式:
 [{"step":1,"action":"read_skill/call_tool/call_mcp/respond","target":"名称","reason":"原因"}]
 
-规则:
+严格规则:
+- 只能使用上面列出的工具，绝对不能编造不存在的工具名
+- 如果没有合适的工具能完成任务，直接用action=respond回答
 - 只选择真正需要的，不要全部加载
 - 如果需要Skill指导，action=read_skill，target=skill名称
 - 如果需要查数据，action=call_tool，target=工具名
-- 如果需要外部服务，action=call_mcp，target=服务器:工具名
+- 如果有MCP工具且需要外部服务，action=call_mcp，target=服务器:工具名
 - 如果不需要任何工具就能回答，action=respond，target=direct
 - 只返回JSON数组，不要其他文字`, capabilities, question, MaxPlanSteps)
 
@@ -223,14 +227,44 @@ func (e *ReActExecutor) llmPlan(ctx context.Context, question, capabilities stri
 		return nil, fmt.Errorf("解析计划失败: %w", err)
 	}
 
-	// 初始化状态
-	for i := range plan {
-		plan[i].Step = i + 1
-		plan[i].Status = "pending"
+	// 验证计划: 过滤掉不存在的工具（防止LLM幻觉）
+	validPlan := make([]PlanStep, 0, len(plan))
+	for _, step := range plan {
+		switch step.Action {
+		case "read_skill":
+			if _, ok := e.skillManager.Get(step.Target); !ok {
+				logx.Infof("[ReAct] 跳过不存在的Skill: %s", step.Target)
+				continue
+			}
+		case "call_tool":
+			if _, ok := e.toolRegistry.GetTool(step.Target); !ok {
+				logx.Infof("[ReAct] 跳过不存在的Tool: %s", step.Target)
+				continue
+			}
+		case "call_mcp":
+			// target格式: "server:tool"
+			parts := strings.SplitN(step.Target, ":", 2)
+			if len(parts) != 2 || !e.mcpRegistry.HasServer(parts[0]) {
+				logx.Infof("[ReAct] 跳过不存在的MCP: %s", step.Target)
+				continue
+			}
+		}
+		validPlan = append(validPlan, step)
 	}
 
-	logx.Infof("[ReAct] LLM生成计划: %d步", len(plan))
-	return plan, nil
+	// 如果所有步骤都被过滤了，回退为直接回答
+	if len(validPlan) == 0 {
+		validPlan = []PlanStep{{Step: 1, Action: "respond", Target: "direct", Reason: "无可用工具"}}
+	}
+
+	// 初始化状态
+	for i := range validPlan {
+		validPlan[i].Step = i + 1
+		validPlan[i].Status = "pending"
+	}
+
+	logx.Infof("[ReAct] LLM生成计划: %d步(验证后%d步)", len(plan), len(validPlan))
+	return validPlan, nil
 }
 
 // executeToolWithRetry 执行内部工具（失败重试）
