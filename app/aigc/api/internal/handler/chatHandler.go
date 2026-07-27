@@ -128,58 +128,117 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 	}
 	sendEvent("thinking", map[string]string{"step": "dispatch", "content": routeLabel})
 
-	// ===== 第2步：Skill注册表匹配 + 执行（每个Skill对应一个后端接口） =====
+	// ===== 第1.5步：检测是否是管理命令（安装skill/连接MCP） =====
+	if cmdResult := h.handleCommand(ctx, req.Question, sendEvent); cmdResult != "" {
+		// 命令处理完毕，直接生成回答
+		sendEvent("thinking", map[string]string{"step": "generate", "content": "子Agent: 正在生成回答..."})
+		systemPrompt := h.buildSystemPrompt(agentType, cmdResult)
+		streamCh, err := h.streamLLMResponse(ctx, conversationId, systemPrompt, req.Question)
+		if err != nil {
+			sendEvent("error", map[string]string{"message": err.Error()})
+			fmt.Fprintf(w, "data: [DONE]\n\n")
+			flush()
+			return
+		}
+		var fullAnswer string
+		for chunk := range streamCh {
+			if r.Context().Err() != nil { break }
+			fullAnswer += chunk
+			sendEvent("content", chunk)
+		}
+		if fullAnswer != "" {
+			h.saveChatRecord(ctx, conversationId, req.Question, fullAnswer)
+			h.updateSession(ctx, conversationId, req.Question)
+		}
+		fmt.Fprintf(w, "data: [DONE]\n\n")
+		flush()
+		return
+	}
+
+	// ===== 第2步：子Agent自主决策（读取Skill指导 + 选择Tool执行） =====
 	var toolContext string
 
-	// 从Skill注册表中匹配用户意图对应的技能
-	matchedSkills := skill.Global().MatchByKeywords(req.Question)
+	// 2a. 读取相关Skill(.md)指导内容
+	skillGuidance := skill.GetManager().GetRelevantContent(req.Question)
+	if skillGuidance != "" {
+		sendEvent("thinking", map[string]string{"step": "skill", "content": "子Agent: 读取相关Skill指导文档..."})
+		toolContext += skillGuidance + "\n"
+	}
 
-	// 如果路由到了特定Agent但没有匹配到skill，使用Agent默认skill
-	if len(matchedSkills) == 0 {
+	// 2b. 子Agent选择并执行内部工具
+	matchedTools := skill.GetToolRegistry().MatchTools(req.Question)
+
+	// 如果路由到了特定Agent但没匹配到工具，使用默认工具
+	if len(matchedTools) == 0 {
 		switch agentType {
 		case agent.AgentTypeCourse:
-			if s, ok := skill.Global().Get("course_search"); ok {
-				matchedSkills = append(matchedSkills, s)
+			if t, ok := skill.GetToolRegistry().GetTool("course_search"); ok {
+				matchedTools = append(matchedTools, t)
 			}
 		case agent.AgentTypeTrade:
-			if s, ok := skill.Global().Get("order_query"); ok {
-				matchedSkills = append(matchedSkills, s)
+			if t, ok := skill.GetToolRegistry().GetTool("order_query"); ok {
+				matchedTools = append(matchedTools, t)
 			}
 		case agent.AgentTypeUser:
-			if s, ok := skill.Global().Get("user_info"); ok {
-				matchedSkills = append(matchedSkills, s)
+			if t, ok := skill.GetToolRegistry().GetTool("user_info"); ok {
+				matchedTools = append(matchedTools, t)
 			}
 		}
 	}
 
-	// 执行匹配到的技能（最多执行3个）
-	if len(matchedSkills) > 3 {
-		matchedSkills = matchedSkills[:3]
-	}
+	// 2c. 检查是否有匹配的MCP外部工具
+	mcpTools := skill.GetMCPRegistry().FindTool(req.Question)
 
-	for _, sk := range matchedSkills {
+	// 执行内部工具（最多3个）
+	if len(matchedTools) > 3 {
+		matchedTools = matchedTools[:3]
+	}
+	for _, tool := range matchedTools {
 		sendEvent("tool_call", map[string]interface{}{
-			"tool":   sk.Name(),
-			"label":  fmt.Sprintf("%s: %s", sk.Agent(), sk.Description()),
-			"api":    sk.API(),
+			"tool":   tool.Name,
+			"label":  fmt.Sprintf("%s: %s", agentType, tool.Description),
+			"api":    tool.API,
 			"params": map[string]string{"keyword": req.Question},
 		})
 
-		result, err := sk.Execute(ctx, map[string]interface{}{"keyword": req.Question, "userId": "1"})
+		result, err := skill.GetToolRegistry().Execute(ctx, tool.Name, map[string]interface{}{"keyword": req.Question, "userId": "1"})
 		if err != nil {
 			sendEvent("tool_result", map[string]interface{}{
-				"tool": sk.Name(), "label": sk.Description(),
+				"tool": tool.Name, "label": tool.Description,
 				"render": "empty", "count": 0, "result": "执行失败: " + err.Error(),
 			})
 			continue
 		}
 
 		sendEvent("tool_result", map[string]interface{}{
-			"tool": sk.Name(), "label": result.Label,
+			"tool": tool.Name, "label": result.Label,
 			"render": result.Render, "count": result.Count, "result": result.Data,
 		})
-
 		toolContext += result.Summary + "\n"
+	}
+
+	// 执行MCP外部工具
+	for _, mt := range mcpTools {
+		sendEvent("tool_call", map[string]interface{}{
+			"tool":   mt.Name,
+			"label":  fmt.Sprintf("MCP[%s]: %s", mt.Server, mt.Description),
+			"api":    fmt.Sprintf("MCP://%s/%s", mt.Server, mt.Name),
+			"params": map[string]string{"input": req.Question},
+		})
+
+		mcpResult, err := skill.GetMCPRegistry().CallTool(ctx, mt.Server, mt.Name, map[string]interface{}{"input": req.Question})
+		if err != nil {
+			sendEvent("tool_result", map[string]interface{}{
+				"tool": mt.Name, "label": mt.Description,
+				"render": "empty", "count": 0, "result": "MCP调用失败: " + err.Error(),
+			})
+			continue
+		}
+		sendEvent("tool_result", map[string]interface{}{
+			"tool": mt.Name, "label": mt.Description,
+			"render": "json", "count": 1, "result": mcpResult,
+		})
+		toolContext += fmt.Sprintf("MCP工具[%s]结果: %v\n", mt.Name, mcpResult)
 	}
 
 	// ===== 第3步：LLM汇总生成回答（流式） =====
@@ -357,23 +416,169 @@ func (h *ChatHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
 	response.Ok(w, r)
 }
 
-// SkillList 获取小天所有可用技能列表（内置 + MCP外部）
+// SkillList 获取小天所有可用能力（Skill文件 + 内部Tool + MCP服务器）
 func (h *ChatHandler) SkillList(w http.ResponseWriter, r *http.Request) {
-	skills := skill.Global().List()
-	response.OkWithData(w, r, skills)
+	result := map[string]interface{}{
+		"skills":      skill.GetManager().List(),
+		"tools":       skill.GetToolRegistry().ListTools(),
+		"mcpServers":  skill.GetMCPRegistry().ListServers(),
+	}
+	response.OkWithData(w, r, result)
+}
+
+// InstallSkill 从URL安装Skill
+func (h *ChatHandler) InstallSkill(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := httpx.Parse(r, &req); err != nil || req.URL == "" {
+		response.Fail(w, r, "请提供skill的URL地址")
+		return
+	}
+	ctx := context.Background()
+	s, err := skill.GetManager().InstallFromURL(ctx, req.URL)
+	if err != nil {
+		response.Fail(w, r, "安装失败: "+err.Error())
+		return
+	}
+	response.OkWithData(w, r, s)
+}
+
+// AddMCP 添加MCP服务器
+func (h *ChatHandler) AddMCP(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name     string `json:"name"`
+		Endpoint string `json:"endpoint"`
+	}
+	if err := httpx.Parse(r, &req); err != nil || req.Name == "" || req.Endpoint == "" {
+		response.Fail(w, r, "请提供name和endpoint")
+		return
+	}
+	ctx := context.Background()
+	server, err := skill.GetMCPRegistry().AddServer(ctx, req.Name, req.Endpoint)
+	if err != nil {
+		response.OkWithData(w, r, map[string]interface{}{"server": server, "warning": err.Error()})
+		return
+	}
+	response.OkWithData(w, r, server)
 }
 
 // ===== 工具方法已迁移到 skill 包（app/aigc/skill/） =====
-// 课程搜索 → skill.CourseSearchSkill
-// 订单查询 → skill.OrderQuerySkill
-// 用户信息 → skill.UserInfoSkill
-// 学习统计 → skill.LearningStatsSkill
-// 系统状态 → skill.SystemStatusSkill
-// MCP外部工具 → skill.MCPSkill
+// 内部工具: skill/tools.go (course_search, order_query, user_info, learning_stats, system_status)
+// MCP外部: skill/mcp_registry.go (动态连接外部工具服务器)
+// Skill文件: skill/skill.go (.md指令文件管理)
 
 type sendEventFn func(eventType string, data interface{})
 
-// buildSystemPrompt 构建系统提示（包含工具结果上下文）
+// handleCommand 检测并处理管理命令（安装skill/连接MCP）
+// 返回 "" 表示不是命令，返回非空表示命令结果（给LLM生成回答）
+func (h *ChatHandler) handleCommand(ctx context.Context, question string, sendEvent sendEventFn) string {
+	q := strings.ToLower(question)
+
+	// 检测安装Skill命令：包含URL + (安装/install/skill)
+	if (strings.Contains(q, "安装") || strings.Contains(q, "install")) && strings.Contains(q, "http") {
+		url := extractURL(question)
+		if url != "" {
+			sendEvent("thinking", map[string]string{"step": "command", "content": "子Agent: 检测到Skill安装命令，正在下载..."})
+			sendEvent("tool_call", map[string]interface{}{
+				"tool": "install_skill", "label": "安装Skill文件",
+				"api": "GET " + url, "params": map[string]string{"url": url},
+			})
+
+			s, err := skill.GetManager().InstallFromURL(ctx, url)
+			if err != nil {
+				sendEvent("tool_result", map[string]interface{}{
+					"tool": "install_skill", "label": "安装失败",
+					"render": "empty", "count": 0, "result": err.Error(),
+				})
+				return fmt.Sprintf("Skill安装失败: %v", err)
+			}
+
+			sendEvent("tool_result", map[string]interface{}{
+				"tool": "install_skill", "label": "Skill安装成功",
+				"render": "json", "count": 1,
+				"result": map[string]interface{}{"name": s.Name, "description": s.Description, "source": s.Source},
+			})
+			return fmt.Sprintf("Skill安装成功！名称: %s, 描述: %s, 来源: %s。现在可以在相关任务中使用这个技能指导了。", s.Name, s.Description, s.Source)
+		}
+	}
+
+	// 检测连接MCP命令：包含URL + (mcp/连接/connect/工具)
+	if (strings.Contains(q, "mcp") || strings.Contains(q, "连接") || strings.Contains(q, "connect")) && strings.Contains(q, "http") {
+		url := extractURL(question)
+		if url != "" {
+			// 从URL提取名称
+			name := extractMCPName(question, url)
+			sendEvent("thinking", map[string]string{"step": "command", "content": fmt.Sprintf("子Agent: 检测到MCP连接命令，正在连接 %s...", name)})
+			sendEvent("tool_call", map[string]interface{}{
+				"tool": "connect_mcp", "label": "连接MCP服务器",
+				"api": url, "params": map[string]string{"name": name, "endpoint": url},
+			})
+
+			server, err := skill.GetMCPRegistry().AddServer(ctx, name, url)
+			if err != nil {
+				sendEvent("tool_result", map[string]interface{}{
+					"tool": "connect_mcp", "label": "MCP连接失败",
+					"render": "empty", "count": 0, "result": err.Error(),
+				})
+				return fmt.Sprintf("MCP服务器连接失败: %v。已注册但状态为disconnected，稍后可重试。", err)
+			}
+
+			toolNames := make([]string, 0)
+			for _, t := range server.Tools {
+				toolNames = append(toolNames, t.Name)
+			}
+			sendEvent("tool_result", map[string]interface{}{
+				"tool": "connect_mcp", "label": "MCP连接成功",
+				"render": "json", "count": len(server.Tools),
+				"result": map[string]interface{}{"name": server.Name, "tools": toolNames, "status": server.Status},
+			})
+			return fmt.Sprintf("MCP服务器连接成功！名称: %s, 发现%d个工具: %s。现在可以在对话中调用这些工具了。",
+				server.Name, len(server.Tools), strings.Join(toolNames, ", "))
+		}
+	}
+
+	return ""
+}
+
+// extractURL 从文本中提取URL
+func extractURL(text string) string {
+	// 简单提取 http:// 或 https:// 开头的URL
+	for _, prefix := range []string{"https://", "http://"} {
+		idx := strings.Index(text, prefix)
+		if idx >= 0 {
+			url := text[idx:]
+			// 截断空格和中文
+			for i, ch := range url {
+				if ch == ' ' || ch == '\n' || ch > 127 {
+					url = url[:i]
+					break
+				}
+			}
+			return strings.TrimRight(url, "。，,.、")
+		}
+	}
+	return ""
+}
+
+// extractMCPName 从用户输入或URL中提取MCP服务器名称
+func extractMCPName(question, url string) string {
+	// 尝试从"连接 xxx mcp"中提取
+	parts := strings.Fields(question)
+	for i, p := range parts {
+		if strings.ToLower(p) == "mcp" && i > 0 {
+			return parts[i-1]
+		}
+	}
+	// 从URL提取
+	parts = strings.Split(url, "/")
+	if len(parts) >= 3 {
+		return parts[2] // hostname
+	}
+	return "mcp_server"
+}
+
+// buildSystemPrompt 构建系统提示（包含Skill指导 + 工具结果上下文）
 func (h *ChatHandler) buildSystemPrompt(agentType agent.AgentType, toolContext string) string {
 	var base string
 	switch agentType {
@@ -391,10 +596,28 @@ func (h *ChatHandler) buildSystemPrompt(agentType agent.AgentType, toolContext s
 帮助学员解答课程、技术、学习相关问题。如果有工具查询结果，请基于真实数据回答。`
 	}
 
+	// 添加可用工具信息（让LLM知道自己能调什么）
+	base += "\n\n你可以使用的工具: " + h.getAvailableToolsDesc()
+
 	if toolContext != "" {
-		return base + "\n\n以下是后端接口返回的真实数据：\n" + toolContext
+		return base + "\n\n以下是工具执行结果和技能指导：\n" + toolContext
 	}
 	return base
+}
+
+// getAvailableToolsDesc 获取可用工具描述（给LLM看）
+func (h *ChatHandler) getAvailableToolsDesc() string {
+	var parts []string
+	for _, t := range skill.GetToolRegistry().ListTools() {
+		parts = append(parts, fmt.Sprintf("[%s]%s", t.Name, t.Description))
+	}
+	for _, t := range skill.GetMCPRegistry().GetAllTools() {
+		parts = append(parts, fmt.Sprintf("[MCP:%s]%s", t.Name, t.Description))
+	}
+	if len(parts) == 0 {
+		return "无"
+	}
+	return strings.Join(parts, "; ")
 }
 
 // streamLLMResponse 调用LLM流式生成回答（基于工具结果上下文）

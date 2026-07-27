@@ -71,11 +71,21 @@ func main() {
 			Path:    "/order/create",
 			Handler: chatHandler.CreateOrder,
 		},
-		// ===== Skill/MCP 扩展能力列表 =====
+		// ===== Skill/MCP 扩展能力管理 =====
 		{
 			Method:  http.MethodGet,
 			Path:    "/skills",
 			Handler: chatHandler.SkillList,
+		},
+		{
+			Method:  http.MethodPost,
+			Path:    "/skill/install",
+			Handler: chatHandler.InstallSkill,
+		},
+		{
+			Method:  http.MethodPost,
+			Path:    "/mcp/add",
+			Handler: chatHandler.AddMCP,
 		},
 	})
 

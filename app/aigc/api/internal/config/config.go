@@ -33,4 +33,6 @@ type Config struct {
 	}
 	// MCP外部技能服务器（可选）name -> endpoint
 	MCP map[string]string `json:",optional"`
+	// Skill数据目录（.md技能文件存储位置）
+	SkillDataDir string `json:",optional"`
 }

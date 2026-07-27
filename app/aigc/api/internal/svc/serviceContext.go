@@ -102,14 +102,14 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		logx.Errorf("创建BuyAgent失败: %v", err)
 	}
 
-	// ===== 初始化 Skill + MCP 扩展系统 =====
+	// ===== 初始化 Skill + MCP + Tool 系统 =====
 	mcpEndpoints := map[string]string{}
 	if c.MCP != nil {
 		for name, endpoint := range c.MCP {
 			mcpEndpoints[name] = endpoint
 		}
 	}
-	skill.InitSkills(gormDB, mcpEndpoints)
+	skill.Init(gormDB, mcpEndpoints, c.SkillDataDir)
 
 	return &ServiceContext{
 		Config:         c,
