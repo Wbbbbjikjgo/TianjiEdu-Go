@@ -2,10 +2,12 @@ package svc
 
 import (
 	"context"
+	"time"
 
 	"tjxt/app/aigc/agent"
 	"tjxt/app/aigc/api/internal/config"
 	"tjxt/app/aigc/memory"
+	"tjxt/app/aigc/rag"
 	"tjxt/app/aigc/skill"
 	aigctool "tjxt/app/aigc/tool"
 
@@ -31,6 +33,8 @@ type ServiceContext struct {
 	ChatAgent      *agent.ChatAgent
 	RecommendAgent *agent.RecommendAgent
 	BuyAgent       *agent.BuyAgent
+	// RAG知识库管线
+	RAGPipeline *rag.Pipeline
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
@@ -111,6 +115,12 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	}
 	skill.Init(gormDB, mcpEndpoints, c.SkillDataDir)
 
+	// ===== 初始化 RAG 知识库管线 =====
+	var ragPipeline *rag.Pipeline
+	if c.RAG.Enabled {
+		ragPipeline = initRAGPipeline(c)
+	}
+
 	return &ServiceContext{
 		Config:         c,
 		MongoDB:        db,
@@ -122,7 +132,53 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		ChatAgent:      chatAgent,
 		RecommendAgent: recommendAgent,
 		BuyAgent:       buyAgent,
+		RAGPipeline:    ragPipeline,
 	}
+}
+
+// initRAGPipeline 初始化RAG知识库管线
+func initRAGPipeline(c config.Config) *rag.Pipeline {
+	// Embedding API Key默认复用DashScope
+	embeddingKey := c.RAG.EmbeddingAPIKey
+	if embeddingKey == "" {
+		embeddingKey = c.AI.DashScope.ApiKey
+	}
+
+	embedder := rag.NewEmbedder(
+		embeddingKey,
+		c.RAG.EmbeddingBase,
+		c.RAG.EmbeddingModel,
+		c.RAG.EmbeddingDim,
+	)
+
+	store := rag.NewQdrantStore(
+		c.RAG.QdrantURL,
+		c.RAG.QdrantCollection,
+		c.RAG.EmbeddingDim,
+	)
+
+	cache := rag.NewCache(
+		c.Redis.Host,
+		c.Redis.Pass,
+		time.Hour,
+	)
+
+	reranker := rag.NewReranker(
+		c.RAG.CohereAPIKey,
+		c.RAG.RerankModel,
+		c.RAG.RerankTopN,
+	)
+
+	pipeline := rag.NewPipeline(
+		embedder, store, cache, reranker,
+		c.RAG.SearchTopK,
+		c.RAG.RerankTopN,
+	)
+
+	logx.Infof("[RAG] 知识库管线初始化完成: Qdrant=%s, Collection=%s, Dim=%d",
+		c.RAG.QdrantURL, c.RAG.QdrantCollection, c.RAG.EmbeddingDim)
+
+	return pipeline
 }
 
 // queryCoursesFromDB 从数据库查询课程（供Tool调用）

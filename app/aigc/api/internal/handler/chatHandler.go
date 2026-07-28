@@ -155,18 +155,61 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ===== 第2步：子Agent ReAct循环（LLM自主决策→按需加载→生成计划→逐步执行） =====
+	// ===== 第2步：RAG知识库检索（如果意图匹配知识库问题） =====
+	var ragContext string
+	if h.svcCtx.RAGPipeline != nil && agent.IsRAGQuery(req.Question) {
+		sendEvent("thinking", map[string]string{"step": "rag", "content": "ChatAgent: 检测到知识库问题，正在检索RAG知识库..."})
+		logx.Infof("[RAG] 触发知识库检索: %q", req.Question)
+
+		ragResult, err := h.svcCtx.RAGPipeline.Query(ctx, req.Question)
+		if err != nil {
+			logx.Errorf("[RAG] 检索失败: %v", err)
+			sendEvent("thinking", map[string]string{"step": "rag_error", "content": fmt.Sprintf("RAG检索失败: %v，回退到普通对话", err)})
+		} else if ragResult != nil && len(ragResult.Documents) > 0 {
+			cacheHint := ""
+			if ragResult.FromCache {
+				cacheHint = "（缓存命中）"
+			}
+			sendEvent("thinking", map[string]string{
+				"step":    "rag_result",
+				"content": fmt.Sprintf("ChatAgent: 从知识库检索到 %d 个相关知识块%s，正在进行重排序...", len(ragResult.Documents), cacheHint),
+			})
+
+			// 构建RAG上下文
+			for i, doc := range ragResult.Documents {
+				ragContext += fmt.Sprintf("\n【参考知识%d】来源: %s\n", i+1, doc.Source)
+				if doc.Question != "" {
+					ragContext += fmt.Sprintf("问题: %s\n", doc.Question)
+				}
+				ragContext += fmt.Sprintf("内容: %s\n", doc.Content)
+			}
+
+			sendEvent("tool_result", map[string]interface{}{
+				"tool":   "rag_search",
+				"label":  "RAG知识库检索",
+				"render": "json",
+				"count":  len(ragResult.Documents),
+				"result": ragResult.Documents,
+			})
+		}
+	}
+
+	// ===== 第3步：子Agent ReAct循环（LLM自主决策→按需加载→生成计划→逐步执行） =====
 	var toolContext string
 
 	// ReAct执行器: 子Agent自己决定加载什么skill、调用什么tool
 	executor := skill.NewReActExecutor(h.svcCtx.ChatModel)
 	reactResult := executor.Execute(ctx, req.Question, sendEvent)
 
-	if reactResult.Context != "" {
-		toolContext = reactResult.Context
+	if ragContext != "" {
+		toolContext += "\n\n【RAG知识库检索结果】\n以下是从知识库中检索到的相关内容，请优先基于这些内容回答用户问题。\n回答规则：\n1. 优先使用知识库中的准确信息回答\n2. 如果知识库内容不足以完整回答，可以补充你的知识，但要明确区分\n3. 引用知识库内容时保持准确，不要篡改原始信息\n" + ragContext
 	}
 
-	// ===== 第3步：LLM汇总生成回答（流式） =====
+	if reactResult.Context != "" {
+		toolContext += reactResult.Context
+	}
+
+	// ===== 第4步：LLM汇总生成回答（流式） =====
 	sendEvent("thinking", map[string]string{"step": "generate", "content": "子Agent: 正在基于接口结果生成回答..."})
 
 	// 构建 prompt：系统提示 + 工具结果 + 历史 + 用户问题
@@ -188,7 +231,7 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		sendEvent("content", chunk)
 	}
 
-	// ===== 第4步：持久化 =====
+	// ===== 第5步：持久化 =====
 	if fullAnswer != "" {
 		h.saveChatRecord(ctx, conversationId, req.Question, fullAnswer)
 		h.updateSession(ctx, conversationId, req.Question)

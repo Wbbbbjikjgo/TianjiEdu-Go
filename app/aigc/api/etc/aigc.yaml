@@ -51,3 +51,18 @@ MCP:
   server-pdf: '{"command":"npx","args":["-y","@modelcontextprotocol/server-pdf"]}'
   fetch-server: '{"command":"npx","args":["-y","mcp-fetch-server"]}'
   server-puppeteer: '{"command":"npx","args":["-y","@modelcontextprotocol/server-puppeteer"],"env":{"PUPPETEER_EXECUTABLE_PATH":"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"}}'
+
+# RAG 知识库配置
+RAG:
+  Enabled: true
+  EmbeddingAPIKey: ""  # 空则复用DashScope.ApiKey
+  EmbeddingModel: text-embedding-v2
+  EmbeddingBase: https://dashscope.aliyuncs.com/compatible-mode/v1
+  EmbeddingDim: 1536
+  QdrantURL: http://localhost:6333
+  QdrantCollection: rag_knowledge
+  CohereAPIKey: ""  # Cohere Rerank API Key
+  RerankModel: rerank-multilingual-v2.0
+  RerankTopN: 3
+  SearchTopK: 10
+  KnowledgeBaseDir: ""  # 运行时指定
