@@ -197,6 +197,7 @@ func (r *MCPRegistry) GetAllTools() []ToolDescription {
 				Name:        t.Name,
 				Description: t.Description,
 				Type:        "mcp",
+				InputSchema: t.InputSchema,
 			})
 		}
 	}
@@ -217,8 +218,9 @@ func (r *MCPRegistry) FindTool(question string) []ToolDescription {
 
 // ToolDescription 工具描述
 type ToolDescription struct {
-	Server      string `json:"server"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Type        string `json:"type"` // internal / mcp
+	Server      string                 `json:"server"`
+	Name        string                 `json:"name"`
+	Description string                 `json:"description"`
+	Type        string                 `json:"type"` // internal / mcp
+	InputSchema map[string]interface{} `json:"inputSchema,omitempty"` // MCP工具的参数schema
 }

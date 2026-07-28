@@ -22,12 +22,13 @@ type EventCallback func(eventType string, data interface{})
 
 // PlanStep 子Agent生成的计划步骤
 type PlanStep struct {
-	Step     int    `json:"step"`     // 步骤序号
-	Action   string `json:"action"`   // 动作: call_tool / call_mcp / read_skill / respond
-	Target   string `json:"target"`   // 目标: 工具名/skill名/mcp工具名
-	Reason   string `json:"reason"`   // 为什么这么做
-	Status   string `json:"status"`   // pending / running / done / failed
-	Result   string `json:"result"`   // 执行结果摘要
+	Step     int                    `json:"step"`     // 步骤序号
+	Action   string                 `json:"action"`   // 动作: call_tool / call_mcp / read_skill / respond
+	Target   string                 `json:"target"`   // 目标: 工具名/skill名/mcp工具名
+	Params   map[string]interface{} `json:"params"`   // 工具调用参数（LLM根据inputSchema生成）
+	Reason   string                 `json:"reason"`   // 为什么这么做
+	Status   string                 `json:"status"`   // pending / running / done / failed
+	Result   string                 `json:"result"`   // 执行结果摘要
 }
 
 // ReActResult ReAct执行最终结果
@@ -116,8 +117,8 @@ func (e *ReActExecutor) Execute(ctx context.Context, question string, sendEvent 
 			}
 
 		case "call_mcp":
-			// 执行MCP工具（带重试）
-			mcpResult, err := e.executeMCPWithRetry(ctx, step.Target, question, sendEvent)
+			// 执行MCP工具（带重试，使用LLM生成的参数）
+			mcpResult, err := e.executeMCPWithRetry(ctx, step.Target, step.Params, sendEvent)
 			if err != nil {
 				step.Status = "failed"
 				step.Result = err.Error()
@@ -166,12 +167,16 @@ func (e *ReActExecutor) buildCapabilitySummary() string {
 		}
 	}
 
-	// MCP工具列表（明确告知是否有）
+	// MCP工具列表（明确告知是否有，包含inputSchema让LLM知道参数结构）
 	mcpTools := e.mcpRegistry.GetAllTools()
 	if len(mcpTools) > 0 {
 		sb.WriteString("可用MCP(外部工具):\n")
 		for _, t := range mcpTools {
 			sb.WriteString(fmt.Sprintf("- %s:%s: %s\n", t.Server, t.Name, t.Description))
+			if t.InputSchema != nil {
+				schemaJSON, _ := json.Marshal(t.InputSchema)
+				sb.WriteString(fmt.Sprintf("  inputSchema: %s\n", string(schemaJSON)))
+			}
 		}
 	} else {
 		sb.WriteString("可用MCP: 无（没有连接任何外部MCP服务器，不要编造MCP工具）\n")
@@ -190,7 +195,7 @@ func (e *ReActExecutor) llmPlan(ctx context.Context, question, capabilities stri
 用户问题: %s
 
 请返回JSON格式的执行计划（最多%d步），格式:
-[{"step":1,"action":"read_skill/call_tool/call_mcp/respond","target":"名称","reason":"原因"}]
+[{"step":1,"action":"read_skill/call_tool/call_mcp/respond","target":"名称","params":{},"reason":"原因"}]
 
 严格规则:
 - 只能使用上面列出的工具，绝对不能编造不存在的工具名
@@ -199,6 +204,7 @@ func (e *ReActExecutor) llmPlan(ctx context.Context, question, capabilities stri
 - 如果需要Skill指导，action=read_skill，target=skill名称
 - 如果需要查数据，action=call_tool，target=工具名
 - 如果有MCP工具且需要外部服务，action=call_mcp，target=服务器:工具名
+- 对于call_mcp，必须根据工具的inputSchema在params中提供正确的参数（不要只传input）
 - 如果不需要任何工具就能回答，action=respond，target=direct
 - 只返回JSON数组，不要其他文字`, capabilities, question, MaxPlanSteps)
 
@@ -304,14 +310,19 @@ func (e *ReActExecutor) executeToolWithRetry(ctx context.Context, toolName, ques
 	return nil, fmt.Errorf("工具[%s]重试%d次后仍失败: %w", toolName, MaxToolRetries, lastErr)
 }
 
-// executeMCPWithRetry 执行MCP工具（失败重试）
-func (e *ReActExecutor) executeMCPWithRetry(ctx context.Context, target, question string, sendEvent EventCallback) (interface{}, error) {
+// executeMCPWithRetry 执行MCP工具（失败重试，使用LLM生成的参数）
+func (e *ReActExecutor) executeMCPWithRetry(ctx context.Context, target string, params map[string]interface{}, sendEvent EventCallback) (interface{}, error) {
 	// target格式: "server:toolName"
 	parts := strings.SplitN(target, ":", 2)
 	if len(parts) != 2 {
 		return nil, fmt.Errorf("MCP目标格式错误: %s (应为 server:tool)", target)
 	}
 	serverName, toolName := parts[0], parts[1]
+
+	// 如果没有提供参数，回退到默认
+	if params == nil {
+		params = map[string]interface{}{}
+	}
 
 	var lastErr error
 	for retry := 0; retry <= MaxToolRetries; retry++ {
@@ -321,10 +332,10 @@ func (e *ReActExecutor) executeMCPWithRetry(ctx context.Context, target, questio
 
 		sendEvent("tool_call", map[string]interface{}{
 			"tool": toolName, "label": fmt.Sprintf("MCP[%s]", serverName),
-			"api": fmt.Sprintf("MCP://%s", target), "params": map[string]string{"input": question}, "retry": retry,
+			"api": fmt.Sprintf("MCP://%s", target), "params": params, "retry": retry,
 		})
 
-		result, err := e.mcpRegistry.CallTool(ctx, serverName, toolName, map[string]interface{}{"input": question})
+		result, err := e.mcpRegistry.CallTool(ctx, serverName, toolName, params)
 		if err != nil {
 			lastErr = err
 			sendEvent("tool_result", map[string]interface{}{

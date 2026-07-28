@@ -257,7 +257,7 @@ func (c *MCPClient) call(ctx context.Context, method string, params interface{})
 	}
 
 	// 等待响应（带超时）
-	timeout := time.After(60 * time.Second)
+	timeout := time.After(180 * time.Second)
 	select {
 	case resp := <-respCh:
 		if resp.Error != nil {
