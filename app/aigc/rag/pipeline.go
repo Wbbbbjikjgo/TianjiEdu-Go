@@ -133,7 +133,7 @@ func BuildRAGPrompt(baseSystemPrompt string, docs []Document, userQuery string) 
 // GenerateWithContext 使用检索上下文生成回答（非流式）
 func (p *Pipeline) GenerateWithContext(
 	ctx context.Context,
-	chatModel model.ChatModel,
+	chatModel model.ToolCallingChatModel,
 	docs []Document,
 	userQuery string,
 	history []*schema.Message,
@@ -157,7 +157,7 @@ func (p *Pipeline) GenerateWithContext(
 // 返回消息列表供调用方进行流式读取
 func (p *Pipeline) StreamWithContext(
 	ctx context.Context,
-	chatModel model.ChatModel,
+	chatModel model.ToolCallingChatModel,
 	docs []Document,
 	userQuery string,
 	history []*schema.Message,

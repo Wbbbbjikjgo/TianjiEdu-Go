@@ -46,11 +46,11 @@ Nacos:
   LogDir: /tmp/nacos/log
   CacheDir: /tmp/nacos/cache
   LogLevel: info
-MCP:
-  server-filesystem: '{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","C:\\agent\\go-天机学堂"]}'
-  server-pdf: '{"command":"npx","args":["-y","@modelcontextprotocol/server-pdf"]}'
-  fetch-server: '{"command":"npx","args":["-y","mcp-fetch-server"]}'
-  server-puppeteer: '{"command":"npx","args":["-y","@modelcontextprotocol/server-puppeteer"],"env":{"PUPPETEER_EXECUTABLE_PATH":"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"}}'
+#MCP:
+#  server-filesystem: '{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","C:\\agent\\go-天机学堂"]}'
+#  server-pdf: '{"command":"npx","args":["-y","@modelcontextprotocol/server-pdf"]}'
+#  fetch-server: '{"command":"npx","args":["-y","mcp-fetch-server"]}'
+#  server-puppeteer: '{"command":"npx","args":["-y","@modelcontextprotocol/server-puppeteer"],"env":{"PUPPETEER_EXECUTABLE_PATH":"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"}}'
 
 # RAG 知识库配置
 RAG:

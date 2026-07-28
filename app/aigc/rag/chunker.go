@@ -1,12 +1,13 @@
 package rag
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // Chunk 文档块（向量化和检索的最小单元）
@@ -156,11 +157,9 @@ func (c *Chunker) extractSection(text string) string {
 	return ""
 }
 
-// generateChunkID 生成唯一的块ID（基于SHA256哈希）
+// generateChunkID 生成唯一的块ID（UUID格式）
 func generateChunkID(source, content string) string {
-	h := sha256.New()
-	h.Write([]byte(source + ":" + content))
-	return fmt.Sprintf("%x", h.Sum(nil))[:16]
+	return uuid.New().String()
 }
 
 func min(a, b int) int {

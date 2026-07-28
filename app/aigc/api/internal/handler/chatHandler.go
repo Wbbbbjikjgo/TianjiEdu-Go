@@ -862,6 +862,27 @@ func (h *ChatHandler) streamLLMResponse(ctx context.Context, conversationId, sys
 func (h *ChatHandler) dispatchToAgent(ctx context.Context, conversationId, question string) (string, error) {
 	agentType := agent.QuickRoute(question)
 	logx.Infof("多智能体路由: %q -> %s", question, agentType)
+
+	// 如果是RAG知识库问题，优先使用RAG检索增强回答
+	if h.svcCtx.RAGPipeline != nil && agent.IsRAGQuery(question) {
+		logx.Infof("[RAG] 非流式接口触发知识库检索: %q", question)
+		ragResult, err := h.svcCtx.RAGPipeline.Query(ctx, question)
+		if err == nil && ragResult != nil && len(ragResult.Documents) > 0 {
+			// 获取历史对话
+			history, _ := h.svcCtx.RedisMem.GetMessages(ctx, conversationId)
+			// 使用RAG上下文生成回答
+			answer, err := h.svcCtx.RAGPipeline.GenerateWithContext(ctx, h.svcCtx.ChatModel, ragResult.Documents, question, history)
+			if err == nil && answer != "" {
+				// 保存记忆
+				h.svcCtx.RedisMem.AddMessage(ctx, conversationId, schema.UserMessage(question))
+				h.svcCtx.RedisMem.AddMessage(ctx, conversationId, schema.AssistantMessage(answer, nil))
+				return answer, nil
+			}
+			logx.Errorf("[RAG] 生成回答失败: %v", err)
+		}
+		logx.Infof("[RAG] 检索无结果，回退到普通对话")
+	}
+
 	switch agentType {
 	case agent.AgentTypeRecommend:
 		return h.svcCtx.RecommendAgent.Recommend(ctx, conversationId, question)
