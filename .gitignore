@@ -1,0 +1,273 @@
+# ================================
+# IDE / 编辑器
+# ================================
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+.vs/
+*.iml
+.project
+.classpath
+.settings/
+
+# ================================
+# 编译产物
+# ================================
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.log
+*.tmp
+*.temp
+*.pid
+*.seed
+*.pid.lock
+
+# ================================
+# Go 相关
+# ================================
+# 二进制文件
+/bin/
+/dist/
+/build/
+*.o
+*.a
+*.so
+
+# 依赖管理
+/vendor/
+go.sum
+go.mod.bak
+*.mod.bak
+
+# Go 工作区
+/go.work
+/go.work.sum
+
+# 测试覆盖率
+*.coverprofile
+*.out
+coverage.html
+coverage.out
+
+# Go 调试文件
+__debug_bin
+*.exe
+*.test
+*.prof
+
+# ================================
+# 日志文件
+# ================================
+*.log
+logs/
+*.log.*
+*-access.log
+*-error.log
+
+# ================================
+# 敏感配置文件（重要！）
+# ================================
+# 环境变量
+.env
+.env.local
+.env.*.local
+*.env
+*.env.*
+.envrc
+
+# 密钥/证书
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.truststore
+id_rsa
+id_rsa.pub
+*.p8
+*.p12
+
+# API Keys / 配置文件
+配置的apikey.txt
+**/apikey*.txt
+**/api-key*.txt
+**/secret*.txt
+**/credentials*.txt
+**/token*.txt
+**/key*.txt
+secrets/
+secrets.yaml
+secrets.yml
+
+# 本地配置（不提交）
+*.local.yaml
+*.local.yml
+*.dev.yaml
+*.dev.yml
+*.local.json
+*.local.toml
+
+# 包含敏感信息的文档
+*方案*.md
+*方案*.txt
+*apikey*.md
+
+# ================================
+# 操作系统
+# ================================
+Thumbs.db
+Desktop.ini
+ehthumbs.db
+ehthumbs_vista.db
+*.trash
+*.tmp
+*.temp
+*.cache
+
+# ================================
+# 依赖目录
+# ================================
+node_modules/
+node_modules.*/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+venv/
+ENV/
+env/
+
+# ================================
+# 容器相关
+# ================================
+*.container
+*.image
+Dockerfile.*.tmp
+.dockerignore
+docker-compose.override.yaml
+docker-compose.override.yml
+
+# ================================
+# 数据文件
+# ================================
+*.db
+*.sqlite
+*.sqlite3
+*.mdb
+*.ldb
+*.bak
+*.backup
+*.dump
+*.sql.bak
+*.sql.gz
+
+# 上传/临时文件
+/uploads/
+/tmp/
+/temp/
+/data/
+/cache/
+
+# ================================
+# 配置中心本地缓存
+# ================================
+.nacos/
+.nacos-cache/
+.nacos-config/
+
+# ================================
+# 文档生成
+# ================================
+docs/_build/
+docs/api/
+docs/html/
+site/
+dist/
+*.docx
+*.doc.bak
+
+# ================================
+# 监控/性能分析
+# ================================
+*.prof
+*.pprof
+*.cpu
+*.mem
+*.trace
+*.heap
+
+# ================================
+# 部署相关
+# ================================
+*.pid
+*.port
+*.sock
+*.socket
+*.state
+*.lock
+
+# ================================
+# 备份文件
+# ================================
+*.backup
+*.old
+*.orig
+*.rej
+*.patch
+*.diff
+*.merge
+*.swp
+*.swo
+
+# ================================
+# 项目特定
+# ================================
+# Go-Zero 自动生成的临时文件
+*.api.go.tmp
+*.proto.tmp
+
+# Nacos 配置备份
+nacos-backup/
+config-backup/
+
+# Elasticsearch 数据
+es-data/
+elasticsearch-data/
+
+# 本地测试数据
+testdata/
+test-data/
+*.testdata
+
+# 前端构建产物
+tjxt-web/dist/
+tjxt-web/node_modules/
+tjxt-web/.vite/
+tjxt-web/.cache/
+tjxt-web/coverage/
+tjxt-web/.pnpm-store/
+
+# 后端构建产物
+*.out
+/app/*/main
+/app/*/*.exe
+
+# Makefile 生成的文件
+*.makefile.tmp
+Makefile.bak
