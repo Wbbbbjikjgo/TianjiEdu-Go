@@ -1,0 +1,42 @@
+Name: tj-gateway
+Host: 0.0.0.0
+Port: 10010
+
+# JWT 认证
+Auth:
+  AccessSecret: tjxt-go-jwt-secret-2024
+  AccessExpire: 86400  # 24小时
+
+# Nacos 服务注册中心
+Nacos:
+  Host: localhost
+  Port: 8848
+  NamespaceID: ""
+  Group: DEFAULT_GROUP
+  Username: nacos
+  Password: nacos
+  LogDir: /tmp/nacos/log
+  CacheDir: /tmp/nacos/cache
+  LogLevel: info
+
+# 服务名 -> 路由前缀映射（从 Nacos 动态发现实例）
+Services:
+  auth-api: /auth
+  user-api: /user
+  course-api: /course
+  aigc-api: /aigc
+  search-api: /search
+  message-api: /message
+  trade-api: /trade
+  learning-api: /learning
+  remark-api: /remark
+  media-api: /media
+  exam-api: /exam
+  pay-api: /pay
+  promotion-api: /promotion
+  data-api: /data
+
+# 日志
+Log:
+  Mode: console
+  Level: info

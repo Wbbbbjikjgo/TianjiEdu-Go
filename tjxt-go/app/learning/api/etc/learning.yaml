@@ -1,0 +1,24 @@
+Name: learning-api
+Host: 0.0.0.0
+Port: 8088
+
+MySQL:
+  DataSource: root:12345678@tcp(localhost:3306)/tj_learning?charset=utf8mb4&parseTime=True&loc=Asia%2FShanghai
+
+Redis:
+  Host: localhost:6379
+  Type: node
+  Pass: ""
+  Key: learning
+
+Nacos:
+  Host: localhost
+  Port: 8848
+  NamespaceID: ""
+  Group: DEFAULT_GROUP
+  Username: nacos
+  Password: nacos
+  LogDir: /tmp/nacos/log
+  CacheDir: /tmp/nacos/cache
+  LogLevel: info
+

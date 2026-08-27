@@ -1,0 +1,53 @@
+syntax = "proto3";
+
+package promotion;
+
+option go_package = "tjxt/rpc/promotion";
+
+// 促销服务 RPC 接口
+service PromotionService {
+  // 查询可用优惠方案
+  rpc FindDiscountSolution(OrderCoursesReq) returns (DiscountListResp);
+  // 查询订单优惠详情
+  rpc QueryDiscountDetailByOrder(OrderCouponReq) returns (DiscountResp);
+  // 核销优惠券
+  rpc WriteOffCoupon(CouponIdsReq) returns (Empty);
+  // 退还优惠券
+  rpc RefundCoupon(CouponIdsReq) returns (Empty);
+  // 查询优惠规则
+  rpc QueryDiscountRules(CouponIdsReq) returns (RuleListResp);
+}
+
+message Empty {}
+
+message OrderCourseItem {
+  int64 course_id = 1;
+  int32 price = 2;
+}
+
+message OrderCoursesReq {
+  repeated OrderCourseItem courses = 1;
+}
+
+message DiscountResp {
+  int64 coupon_id = 1;
+  int32 discount_amount = 2;
+  string description = 3;
+}
+
+message DiscountListResp {
+  repeated DiscountResp items = 1;
+}
+
+message OrderCouponReq {
+  int64 coupon_id = 1;
+  repeated OrderCourseItem courses = 2;
+}
+
+message CouponIdsReq {
+  repeated int64 coupon_ids = 1;
+}
+
+message RuleListResp {
+  repeated string rules = 1;
+}

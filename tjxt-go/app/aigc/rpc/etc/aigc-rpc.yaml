@@ -1,0 +1,33 @@
+Name: aigc-rpc
+ListenOn: 0.0.0.0:9094
+Timeout: 60000
+
+AI:
+  DashScope:
+    ApiKey: sk-DASHSCOPE_KEY_REDACTED
+    Model: qwen-max
+  DeepSeek:
+    ApiKey: sk-DEEPSEEK_KEY_REDACTED
+    BaseUrl: https://api.deepseek.com
+    Model: deepseek-chat
+
+MongoDB:
+  URI: mongodb://localhost:27017
+  DB: tjxt_aigc
+
+Redis:
+  Host: localhost:6379
+  Type: node
+  Pass: ""
+  Key: aigc
+
+Nacos:
+  Host: localhost
+  Port: 8848
+  NamespaceID: ""
+  Group: DEFAULT_GROUP
+  Username: nacos
+  Password: nacos
+  LogDir: /tmp/nacos/log
+  CacheDir: /tmp/nacos/cache
+  LogLevel: info

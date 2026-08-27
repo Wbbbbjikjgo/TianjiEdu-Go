@@ -1,0 +1,180 @@
+syntax = "proto3";
+
+package course;
+
+option go_package = "tjxt/rpc/course";
+
+// 课程服务 RPC 接口
+service CourseService {
+  // 根据教师ID查询课程数量和课时数量
+  rpc InfoByTeacherIds(TeacherIdsReq) returns (SubNumAndCourseNumListResp);
+  // 查询课时信息
+  rpc SectionInfo(SectionIdReq) returns (SectionInfoResp);
+  // 查询媒体引用信息
+  rpc MediaUserInfo(MediaIdsReq) returns (MediaQuoteListResp);
+  // 获取课程搜索信息
+  rpc GetSearchInfo(CourseIdReq) returns (CourseSearchResp);
+  // 批量获取课程简要信息
+  rpc GetSimpleInfoList(CourseIdsReq) returns (CourseSimpleInfoListResp);
+  // 获取课程完整信息
+  rpc GetCourseInfoById(CourseFullReq) returns (CourseFullInfoResp);
+  // 获取课程基本信息
+  rpc BaseInfo(CourseBaseReq) returns (CourseBaseInfoResp);
+  // 批量查询科目
+  rpc QuerySubjectByIds(SubjectIdsReq) returns (SubjectListResp);
+  // 批量查询目录
+  rpc BatchQueryCatalogue(CatalogueIdsReq) returns (CatalogueListResp);
+  // 获取所有一级分类
+  rpc GetAllOfOneLevel(Empty) returns (CategoryBasicListResp);
+}
+
+message Empty {}
+
+message TeacherIdsReq {
+  repeated int64 teacher_ids = 1;
+}
+
+message SubNumAndCourseNumResp {
+  int64 teacher_id = 1;
+  int32 course_num = 2;
+  int32 sub_num = 3;
+}
+
+message SubNumAndCourseNumListResp {
+  repeated SubNumAndCourseNumResp items = 1;
+}
+
+message SectionIdReq {
+  int64 id = 1;
+}
+
+message SectionInfoResp {
+  int64 id = 1;
+  string name = 2;
+  int32 type = 3;
+  int32 duration = 4;
+}
+
+message MediaIdsReq {
+  repeated int64 media_ids = 1;
+}
+
+message MediaQuoteResp {
+  int64 media_id = 1;
+  int32 quote_num = 2;
+}
+
+message MediaQuoteListResp {
+  repeated MediaQuoteResp items = 1;
+}
+
+message CourseIdReq {
+  int64 id = 1;
+}
+
+message CourseSearchResp {
+  int64 id = 1;
+  string name = 2;
+  int64 category_id_lv1 = 3;
+  int64 category_id_lv2 = 4;
+  int64 category_id_lv3 = 5;
+  bool free = 6;
+  int32 type = 7;
+  int32 sold = 8;
+  int32 price = 9;
+  int32 score = 10;
+  int64 teacher = 11;
+  int32 sections = 12;
+  string cover_url = 13;
+}
+
+message CourseIdsReq {
+  repeated int64 ids = 1;
+}
+
+message CourseSimpleInfoResp {
+  int64 id = 1;
+  string name = 2;
+  string cover_url = 3;
+  int32 price = 4;
+  int64 teacher_id = 5;
+}
+
+message CourseSimpleInfoListResp {
+  repeated CourseSimpleInfoResp items = 1;
+}
+
+message CourseFullReq {
+  int64 id = 1;
+  bool with_catalogue = 2;
+  bool with_teachers = 3;
+}
+
+message CourseFullInfoResp {
+  int64 id = 1;
+  string name = 2;
+  int32 type = 3;
+  int32 price = 4;
+  string cover_url = 5;
+  string intro = 6;
+  int64 teacher_id = 7;
+  string teacher_name = 8;
+  int32 sold = 9;
+  int32 sections = 10;
+}
+
+message CourseBaseReq {
+  int64 id = 1;
+  bool see = 2;
+}
+
+message CourseBaseInfoResp {
+  int64 id = 1;
+  string name = 2;
+  int32 type = 3;
+  int32 price = 4;
+  string cover_url = 5;
+  string intro = 6;
+  int32 sold = 7;
+  int32 sections = 8;
+}
+
+message SubjectIdsReq {
+  repeated int64 ids = 1;
+}
+
+message SubjectResp {
+  int64 id = 1;
+  string name = 2;
+}
+
+message SubjectListResp {
+  repeated SubjectResp items = 1;
+}
+
+message CatalogueIdsReq {
+  repeated int64 ids = 1;
+}
+
+message CatalogueResp {
+  int64 id = 1;
+  string name = 2;
+  int32 sort = 3;
+  int64 parent_id = 4;
+  int64 course_id = 5;
+}
+
+message CatalogueListResp {
+  repeated CatalogueResp items = 1;
+}
+
+message CategoryBasicResp {
+  int64 id = 1;
+  string name = 2;
+  int64 parent_id = 3;
+  int32 level = 4;
+}
+
+message CategoryBasicListResp {
+  repeated CategoryBasicResp items = 1;
+}

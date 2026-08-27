@@ -1,0 +1,68 @@
+Name: aigc-api
+Host: 0.0.0.0
+Port: 8094
+Timeout: 120000
+
+Auth:
+  AccessSecret: tjxt-go-jwt-secret-2024
+  AccessExpire: 86400
+
+# AI 模型配置
+AI:
+  DashScope:
+    ApiKey: sk-DASHSCOPE_KEY_REDACTED
+    Model: qwen-max
+  DeepSeek:
+    ApiKey: sk-DEEPSEEK_KEY_REDACTED
+    BaseUrl: https://api.deepseek.com
+    Model: deepseek-chat
+
+# MongoDB（对话记忆）
+MongoDB:
+  URI: mongodb://localhost:27017
+  DB: tj_aigc
+
+# MySQL（课程数据查询）
+MySQL:
+  DSN: root:12345678@tcp(127.0.0.1:3306)/tj_course?charset=utf8mb4&parseTime=True&loc=Local
+
+Redis:
+  Host: localhost:6379
+  Type: node
+  Pass: ""
+  Key: aigc-api
+
+Log:
+  Mode: console
+  Level: info
+
+Nacos:
+  Host: localhost
+  Port: 8848
+  NamespaceID: ""
+  Group: DEFAULT_GROUP
+  Username: nacos
+  Password: nacos
+  LogDir: /tmp/nacos/log
+  CacheDir: /tmp/nacos/cache
+  LogLevel: info
+MCP:
+  server-filesystem: '{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","C:\\agent\\go-天机学堂"]}'
+  server-pdf: '{"command":"npx","args":["-y","@modelcontextprotocol/server-pdf"]}'
+  fetch-server: '{"command":"npx","args":["-y","mcp-fetch-server"]}'
+  server-puppeteer: '{"command":"npx","args":["-y","@modelcontextprotocol/server-puppeteer"],"env":{"PUPPETEER_EXECUTABLE_PATH":"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"}}'
+
+# RAG 知识库配置
+RAG:
+  Enabled: true
+  EmbeddingAPIKey: ""  # 空则复用DashScope.ApiKey
+  EmbeddingModel: text-embedding-v2
+  EmbeddingBase: https://dashscope.aliyuncs.com/compatible-mode/v1
+  EmbeddingDim: 1536
+  QdrantURL: http://localhost:6333
+  QdrantCollection: rag_knowledge
+  CohereAPIKey: ""  # Cohere Rerank API Key
+  RerankModel: rerank-multilingual-v2.0
+  RerankTopN: 3
+  SearchTopK: 10
+  KnowledgeBaseDir: ""  # 运行时指定

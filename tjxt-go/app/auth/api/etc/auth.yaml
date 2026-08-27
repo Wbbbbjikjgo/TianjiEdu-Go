@@ -1,0 +1,31 @@
+Name: auth-api
+Host: 0.0.0.0
+Port: 8095
+
+Auth:
+  AccessSecret: tjxt-go-jwt-secret-2024
+  AccessExpire: 86400
+
+MySQL:
+  DataSource: root:12345678@tcp(localhost:3306)/tj_auth?charset=utf8mb4&parseTime=True&loc=Asia%2FShanghai
+
+UserDB:
+  DataSource: root:12345678@tcp(localhost:3306)/tj_user?charset=utf8mb4&parseTime=True&loc=Asia%2FShanghai
+
+Redis:
+  Host: localhost:6379
+  Type: node
+  Pass: ""
+  Key: auth
+
+Nacos:
+  Host: localhost
+  Port: 8848
+  NamespaceID: ""
+  Group: DEFAULT_GROUP
+  Username: nacos
+  Password: nacos
+  LogDir: /tmp/nacos/log
+  CacheDir: /tmp/nacos/cache
+  LogLevel: info
+

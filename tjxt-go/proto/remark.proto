@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package remark;
+
+option go_package = "tjxt/rpc/remark";
+
+// 评论/点赞服务 RPC 接口
+service RemarkService {
+  // 查询已点赞的业务ID集合
+  rpc IsBizLiked(BizIdsReq) returns (LikedSetResp);
+}
+
+message BizIdsReq {
+  repeated int64 biz_ids = 1;
+  int64 user_id = 2;
+}
+
+message LikedSetResp {
+  repeated int64 liked_biz_ids = 1;
+}
