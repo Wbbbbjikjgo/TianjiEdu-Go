@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // RouteResult 路由结果
@@ -42,10 +43,11 @@ type Router struct {
 	intent   *IntentRecognizer
 	slots    *SlotFiller
 	ctxmgr   *ContextManager
+	audit    *Audit
 }
 
-func NewRouter(registry *Registry, intent *IntentRecognizer, slots *SlotFiller, ctxmgr *ContextManager) *Router {
-	return &Router{registry: registry, intent: intent, slots: slots, ctxmgr: ctxmgr}
+func NewRouter(registry *Registry, intent *IntentRecognizer, slots *SlotFiller, ctxmgr *ContextManager, audit *Audit) *Router {
+	return &Router{registry: registry, intent: intent, slots: slots, ctxmgr: ctxmgr, audit: audit}
 }
 
 // Route 主路由：识别意图→补槽→选 Agent/Skill→校验→执行
@@ -73,6 +75,7 @@ func (r *Router) Route(ctx context.Context, convId, question string, userID int6
 		sess.Agent = ""
 		sess.Skill = ""
 		sess.Pending = false
+		r.ctxmgr.Save(sess)
 		return RouteResult{Success: true, Agent: "general", Intent: ir.Intent, Slots: newSlots}
 	}
 	sess.Agent = route.Agent
@@ -93,7 +96,18 @@ func (r *Router) invoke(ctx context.Context, sess *Session, intent, agentName, s
 	}
 
 	params := prepareParams(spec, sess.Slots, userID)
-	res := agent.HandleTask(ctx, Task{Skill: skill, Parameters: params, Confirm: confirm})
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	start := nowMillis()
+	res := agent.HandleTask(callCtx, Task{Skill: skill, Parameters: params, Confirm: confirm})
+	if r.audit != nil {
+		r.audit.Record(AuditRecord{
+			ConversationID: sess.ID, UserID: userID, Agent: agentName, Skill: skill,
+			Sensitive: spec.Sensitive, Params: params, Success: res.Success,
+			LatencyMS: nowMillis() - start, Error: res.Error,
+		})
+	}
 
 	rr := RouteResult{
 		Success:     res.Success,
@@ -115,6 +129,7 @@ func (r *Router) invoke(ctx context.Context, sess *Session, intent, agentName, s
 		sess.Pending = false
 		sess.Missing = nil
 	}
+	r.ctxmgr.Save(sess)
 	return rr
 }
 

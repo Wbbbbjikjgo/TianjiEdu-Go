@@ -98,6 +98,26 @@ func main() {
 			Handler: a2a.Chat(ctx.A2A),
 		},
 		{
+			Method:  http.MethodPost,
+			Path:    "/a2a/chat/stream",
+			Handler: a2a.StreamChat(ctx.A2A),
+		},
+		{
+			Method:  http.MethodPost,
+			Path:    "/a2a/plan",
+			Handler: a2a.PlanExecute(ctx.A2A),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/a2a/audit",
+			Handler: a2a.AuditHandler(ctx.A2A),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/a2a/metrics",
+			Handler: a2a.MetricsHandler(ctx.A2A),
+		},
+		{
 			Method:  http.MethodGet,
 			Path:    "/a2a/agents",
 			Handler: a2a.ListAgents(ctx.A2A),

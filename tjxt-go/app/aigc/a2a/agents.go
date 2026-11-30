@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/eino/components/model"
+	"github.com/redis/go-redis/v9"
 
 	pbAuth "tjxt/rpc/auth"
 	pbCourse "tjxt/rpc/course"
@@ -40,16 +42,19 @@ type Runtime struct {
 	Router    *Router
 	Context   *ContextManager
 	Intent    *IntentRecognizer
+	Planner   *Planner
+	Audit     *Audit
 	ChatModel model.ToolCallingChatModel
 	BaseURL   string
 }
 
 // BuildRuntime 构建所有模块 Agent 与路由器
-func BuildRuntime(c *Clients, chatModel model.ToolCallingChatModel, baseURL string) *Runtime {
+func BuildRuntime(c *Clients, chatModel model.ToolCallingChatModel, baseURL string, rdb *redis.Client) *Runtime {
 	registry := NewRegistry()
-	ctxmgr := NewContextManager()
+	ctxmgr := NewRedisContextManager(rdb, 30*time.Minute)
 	slots := NewSlotFiller()
 	intent := NewIntentRecognizer(chatModel)
+	audit := NewAudit(500)
 
 	url := func(name string) string { return strings.TrimRight(baseURL, "/") + "/a2a/agents/" + name }
 
@@ -66,9 +71,11 @@ func BuildRuntime(c *Clients, chatModel model.ToolCallingChatModel, baseURL stri
 
 	return &Runtime{
 		Registry:  registry,
-		Router:    NewRouter(registry, intent, slots, ctxmgr),
+		Router:    NewRouter(registry, intent, slots, ctxmgr, audit),
 		Context:   ctxmgr,
 		Intent:    intent,
+		Planner:   NewPlanner(chatModel, registry, audit),
+		Audit:     audit,
 		ChatModel: chatModel,
 		BaseURL:   baseURL,
 	}

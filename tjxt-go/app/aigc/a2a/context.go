@@ -1,31 +1,67 @@
 package a2a
 
 import (
+	"context"
+	"encoding/json"
 	"sync"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
-// ContextManager 会话上下文管理（多轮补槽）
+const sessionKeyPrefix = "tianji:a2a:session:"
+
+// ContextManager 会话上下文管理（内存 + 可选 Redis 持久化）
 type ContextManager struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
-	updated  map[string]time.Time
+	rdb      *redis.Client
+	ttl      time.Duration
 }
 
 func NewContextManager() *ContextManager {
-	return &ContextManager{sessions: make(map[string]*Session), updated: make(map[string]time.Time)}
+	return &ContextManager{sessions: make(map[string]*Session), ttl: 30 * time.Minute}
+}
+
+// NewRedisContextManager 使用 Redis 持久化会话（多轮补槽可跨重启）
+func NewRedisContextManager(rdb *redis.Client, ttl time.Duration) *ContextManager {
+	if ttl <= 0 {
+		ttl = 30 * time.Minute
+	}
+	return &ContextManager{sessions: make(map[string]*Session), rdb: rdb, ttl: ttl}
+}
+
+func (c *ContextManager) key(id string) string { return sessionKeyPrefix + id }
+
+func (c *ContextManager) persistLocked(s *Session) {
+	if c.rdb == nil || s == nil {
+		return
+	}
+	if data, err := json.Marshal(s); err == nil {
+		_ = c.rdb.Set(context.Background(), c.key(s.ID), data, c.ttl).Err()
+	}
 }
 
 func (c *ContextManager) GetOrCreate(id string) *Session {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if s, ok := c.sessions[id]; ok {
-		c.updated[id] = time.Now()
 		return s
+	}
+	if c.rdb != nil {
+		if data, err := c.rdb.Get(context.Background(), c.key(id)).Bytes(); err == nil {
+			var s Session
+			if json.Unmarshal(data, &s) == nil {
+				if s.Slots == nil {
+					s.Slots = make(map[string]any)
+				}
+				c.sessions[id] = &s
+				return &s
+			}
+		}
 	}
 	s := &Session{ID: id, Slots: make(map[string]any)}
 	c.sessions[id] = s
-	c.updated[id] = time.Now()
 	return s
 }
 
@@ -36,6 +72,13 @@ func (c *ContextManager) Get(id string) (*Session, bool) {
 	return s, ok
 }
 
+// Save 持久化会话（Router 修改槽位/状态后调用）
+func (c *ContextManager) Save(s *Session) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.persistLocked(s)
+}
+
 func (c *ContextManager) AddMessage(id, role, content string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -44,11 +87,11 @@ func (c *ContextManager) AddMessage(id, role, content string) {
 		s = &Session{ID: id, Slots: make(map[string]any)}
 		c.sessions[id] = s
 	}
-	s.Messages = append(s.Messages, map[string]any{"role": role, "content": content})
+	s.Messages = append(s.Messages, map[string]any{"role": role, "content": content, "ts": time.Now().UnixMilli()})
 	if len(s.Messages) > 40 {
 		s.Messages = s.Messages[len(s.Messages)-40:]
 	}
-	c.updated[id] = time.Now()
+	c.persistLocked(s)
 }
 
 func (c *ContextManager) Messages(id string, limit int) []map[string]any {
@@ -74,6 +117,7 @@ func (c *ContextManager) Reset(id string) {
 		s.Pending = false
 		s.Missing = nil
 		s.Slots = make(map[string]any)
+		c.persistLocked(s)
 	}
 }
 

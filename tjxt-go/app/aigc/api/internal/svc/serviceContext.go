@@ -26,6 +26,7 @@ import (
 	"github.com/cloudwego/eino-ext/components/model/qwen"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
+	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/zrpc"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -235,7 +236,8 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		Exam: examRpc, Promotion: promotionRpc, Remark: remarkRpc, Search: searchRpc,
 		Message: messageRpc, Auth: authRpc,
 	}
-	runtime := a2a.BuildRuntime(a2aClients, chatModel, fmt.Sprintf("http://localhost:%d", c.Port))
+	rdb := redis.NewClient(&redis.Options{Addr: c.Redis.Host, Password: c.Redis.Pass})
+	runtime := a2a.BuildRuntime(a2aClients, chatModel, fmt.Sprintf("http://localhost:%d", c.Port), rdb)
 
 	return &ServiceContext{
 		Config:         c,
