@@ -52,17 +52,19 @@ func (LearningRecord) TableName() string { return "learning_record" }
 
 // Note 笔记
 type Note struct {
-	ID         int64     `gorm:"column:id;primaryKey" json:"id"`
-	UserID     int64     `gorm:"column:user_id" json:"userId"`
-	CourseID   int64     `gorm:"column:course_id" json:"courseId"`
-	ChapterID  *int64    `gorm:"column:chapter_id" json:"chapterId"`
-	SectionID  *int64    `gorm:"column:section_id" json:"sectionId"`
-	NoteMoment int       `gorm:"column:note_moment" json:"noteMoment"`
-	Content    string    `gorm:"column:content" json:"content"`
-	IsPrivate  int       `gorm:"column:is_private" json:"isPrivate"`
-	Hidden     int       `gorm:"column:hidden" json:"hidden"`
-	AuthorID   int64     `gorm:"column:author_id" json:"authorId"`
-	CreateTime time.Time `gorm:"column:create_time" json:"createTime"`
+	ID             int64     `gorm:"column:id;primaryKey" json:"id"`
+	UserID         int64     `gorm:"column:user_id" json:"userId"`
+	CourseID       int64     `gorm:"column:course_id" json:"courseId"`
+	ChapterID      *int64    `gorm:"column:chapter_id" json:"chapterId"`
+	SectionID      *int64    `gorm:"column:section_id" json:"sectionId"`
+	NoteMoment     int       `gorm:"column:note_moment" json:"noteMoment"`
+	Content        string    `gorm:"column:content" json:"content"`
+	IsPrivate      int       `gorm:"column:is_private" json:"isPrivate"`
+	Hidden         int       `gorm:"column:hidden" json:"hidden"`
+	AuthorID       int64     `gorm:"column:author_id" json:"authorId"`
+	GatheredNoteID *int64    `gorm:"column:gathered_note_id" json:"gatheredNoteId"`
+	IsGathered     int       `gorm:"column:is_gathered" json:"isGathered"`
+	CreateTime     time.Time `gorm:"column:create_time" json:"createTime"`
 }
 
 func (Note) TableName() string { return "note" }
@@ -734,4 +736,166 @@ func (d *Deps) likedBizIds(ctx context.Context, userId int64, ids []int64) map[i
 		}
 	}
 	return result
+}
+
+// ========== 笔记采集 / 问答修改删除 / 管理端 ==========
+
+// NoteGather 采集笔记
+func NoteGather(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		userId := currentUserId(r)
+		var origin Note
+		if err := db.Where("id = ?", id).First(&origin).Error; err != nil {
+			response.Fail(w, r, "笔记不存在")
+			return
+		}
+		gid := origin.ID
+		note := Note{
+			UserID: userId, CourseID: origin.CourseID, ChapterID: origin.ChapterID,
+			SectionID: origin.SectionID, NoteMoment: origin.NoteMoment, Content: origin.Content,
+			AuthorID: userId, GatheredNoteID: &gid, IsGathered: 1,
+		}
+		if err := db.Create(&note).Error; err != nil {
+			response.Fail(w, r, "采集失败")
+			return
+		}
+		response.Ok(w, r)
+	}
+}
+
+// NoteUngather 取消采集
+func NoteUngather(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		db.Where("user_id = ? AND gathered_note_id = ?", currentUserId(r), id).Delete(&Note{})
+		response.Ok(w, r)
+	}
+}
+
+// InteractionQuestionUpdate 修改提问
+func InteractionQuestionUpdate(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		var req struct {
+			Title       string `json:"title"`
+			Description string `json:"description"`
+		}
+		if err := httpx.Parse(r, &req); err != nil {
+			response.Fail(w, r, "参数错误")
+			return
+		}
+		db.Model(&InteractionQuestion{}).Where("id = ? AND user_id = ?", id, currentUserId(r)).Updates(map[string]interface{}{
+			"title": req.Title, "description": req.Description,
+		})
+		response.Ok(w, r)
+	}
+}
+
+// InteractionQuestionDelete 删除提问
+func InteractionQuestionDelete(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		db.Where("id = ? AND user_id = ?", id, currentUserId(r)).Delete(&InteractionQuestion{})
+		db.Where("question_id = ?", id).Delete(&InteractionReply{})
+		response.Ok(w, r)
+	}
+}
+
+// NoteAdminPage 管理端笔记分页
+func NoteAdminPage(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		page, pageSize := pagination(r)
+		query := db.Model(&Note{})
+		if h := r.URL.Query().Get("hidden"); h != "" {
+			query = query.Where("hidden = ?", h)
+		}
+		var total int64
+		query.Count(&total)
+		var list []Note
+		query.Offset((page - 1) * pageSize).Limit(pageSize).Order("create_time DESC").Find(&list)
+		pages := (total + int64(pageSize) - 1) / int64(pageSize)
+		response.OkPage(w, r, total, pages, list)
+	}
+}
+
+// NoteAdminHide 管理端隐藏/显示笔记
+func NoteAdminHide(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		hidden, _ := strconv.Atoi(pathvar.Vars(r)["hidden"])
+		db.Model(&Note{}).Where("id = ?", id).Update("hidden", hidden)
+		response.Ok(w, r)
+	}
+}
+
+// InteractionQuestionAdminPage 管理端提问分页
+func InteractionQuestionAdminPage(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		page, pageSize := pagination(r)
+		query := db.Model(&InteractionQuestion{})
+		if h := r.URL.Query().Get("hidden"); h != "" {
+			query = query.Where("hidden = ?", h)
+		}
+		var total int64
+		query.Count(&total)
+		var list []InteractionQuestion
+		query.Offset((page - 1) * pageSize).Limit(pageSize).Order("create_time DESC").Find(&list)
+		pages := (total + int64(pageSize) - 1) / int64(pageSize)
+		response.OkPage(w, r, total, pages, list)
+	}
+}
+
+// InteractionQuestionAdminHide 管理端隐藏/显示提问
+func InteractionQuestionAdminHide(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		hidden, _ := strconv.Atoi(pathvar.Vars(r)["hidden"])
+		db.Model(&InteractionQuestion{}).Where("id = ?", id).Update("hidden", hidden)
+		response.Ok(w, r)
+	}
+}
+
+// InteractionReplyAdminPage 管理端回答分页
+func InteractionReplyAdminPage(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		page, pageSize := pagination(r)
+		query := db.Model(&InteractionReply{})
+		if h := r.URL.Query().Get("hidden"); h != "" {
+			query = query.Where("hidden = ?", h)
+		}
+		var total int64
+		query.Count(&total)
+		var list []InteractionReply
+		query.Offset((page - 1) * pageSize).Limit(pageSize).Order("create_time DESC").Find(&list)
+		pages := (total + int64(pageSize) - 1) / int64(pageSize)
+		response.OkPage(w, r, total, pages, list)
+	}
+}
+
+// InteractionReplyAdminHide 管理端隐藏/显示回答
+func InteractionReplyAdminHide(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		hidden, _ := strconv.Atoi(pathvar.Vars(r)["hidden"])
+		db.Model(&InteractionReply{}).Where("id = ?", id).Update("hidden", hidden)
+		response.Ok(w, r)
+	}
+}
+
+// BoardSeasons 积分榜赛季列表
+func BoardSeasons(db *gorm.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now()
+		seasons := make([]string, 0, 6)
+		for i := 0; i < 6; i++ {
+			t := now.AddDate(0, -i*6, 0)
+			half := 1
+			if t.Month() > 6 {
+				half = 2
+			}
+			seasons = append(seasons, fmt.Sprintf("%d-S%d", t.Year(), half))
+		}
+		response.OkWithData(w, r, seasons)
+	}
 }

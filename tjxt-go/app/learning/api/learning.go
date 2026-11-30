@@ -135,19 +135,32 @@ func main() {
 		// ===== 笔记 =====
 		{Method: http.MethodPost, Path: "/notes", Handler: handler.NoteCreate(db)},
 		{Method: http.MethodGet, Path: "/notes/page", Handler: handler.NotePage(deps)},
+		{Method: http.MethodPost, Path: "/notes/gathers/:id", Handler: handler.NoteGather(db)},
+		{Method: http.MethodDelete, Path: "/notes/gathers/:id", Handler: handler.NoteUngather(db)},
 		{Method: http.MethodPut, Path: "/notes/:id", Handler: handler.NoteUpdate(db)},
 		{Method: http.MethodDelete, Path: "/notes/:id", Handler: handler.NoteDelete(db)},
 		// ===== 积分 / 榜单 / 签到 =====
 		{Method: http.MethodGet, Path: "/points/today", Handler: handler.TodayPoints(db)},
 		{Method: http.MethodGet, Path: "/boards", Handler: handler.BoardInfo(db)},
+		{Method: http.MethodGet, Path: "/boards/seasons/list", Handler: handler.BoardSeasons(db)},
 		{Method: http.MethodPost, Path: "/sign-records", Handler: handler.Sign(db)},
 		{Method: http.MethodGet, Path: "/sign-records", Handler: handler.QuerySign(db)},
 		// ===== 互动问答 =====
 		{Method: http.MethodPost, Path: "/questions", Handler: handler.InteractionQuestionCreate(deps)},
 		{Method: http.MethodGet, Path: "/questions/page", Handler: handler.InteractionQuestionPage(deps)},
 		{Method: http.MethodGet, Path: "/questions/:id", Handler: handler.InteractionQuestionDetail(deps)},
+		{Method: http.MethodPut, Path: "/questions/:id", Handler: handler.InteractionQuestionUpdate(db)},
+		{Method: http.MethodDelete, Path: "/questions/:id", Handler: handler.InteractionQuestionDelete(db)},
 		{Method: http.MethodPost, Path: "/replies", Handler: handler.InteractionReplyCreate(db)},
 		{Method: http.MethodGet, Path: "/replies/page", Handler: handler.InteractionReplyPage(deps)},
+
+		// ===== 管理端 =====
+		{Method: http.MethodGet, Path: "/admin/notes/page", Handler: handler.NoteAdminPage(db)},
+		{Method: http.MethodPut, Path: "/admin/notes/:id/hidden/:hidden", Handler: handler.NoteAdminHide(db)},
+		{Method: http.MethodGet, Path: "/admin/questions/page", Handler: handler.InteractionQuestionAdminPage(db)},
+		{Method: http.MethodPut, Path: "/admin/questions/:id/hidden/:hidden", Handler: handler.InteractionQuestionAdminHide(db)},
+		{Method: http.MethodGet, Path: "/admin/replies/page", Handler: handler.InteractionReplyAdminPage(db)},
+		{Method: http.MethodPut, Path: "/admin/replies/:id/hidden/:hidden", Handler: handler.InteractionReplyAdminHide(db)},
 	})
 
 	fmt.Printf("learning API服务启动在端口 %d\n", c.Port)
