@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package learning;
+
+option go_package = "tjxt/rpc/learning";
+
+// 学习服务 RPC 接口
+service LearningService {
+  // 统计课程学习人数
+  rpc CountLearningLessonByCourse(CourseIdReq) returns (CountResp);
+  // 检查课时是否有效（已购买）
+  rpc IsLessonValid(CourseIdReq) returns (ValidResp);
+  // 查询课程学习记录
+  rpc QueryLearningRecordByCourse(CourseIdReq) returns (LearningLessonResp);
+}
+
+message CourseIdReq {
+  int64 course_id = 1;
+}
+
+message CountResp {
+  int32 count = 1;
+}
+
+message ValidResp {
+  int64 lesson_id = 1;
+}
+
+message LearningLessonResp {
+  int64 course_id        = 1;
+  int32 learned_sections = 2;
+  int32 total_sections   = 3;
+  int32 progress         = 4;
+}

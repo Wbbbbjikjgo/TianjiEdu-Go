@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package auth;
+
+option go_package = "tjxt/rpc/auth";
+
+// 认证服务 RPC 接口
+service AuthService {
+  // 根据ID查询角色
+  rpc QueryRoleById(RoleIdReq) returns (RoleResp);
+  // 查询所有角色
+  rpc ListAllRoles(Empty) returns (RoleListResp);
+}
+
+message Empty {}
+
+message RoleIdReq {
+  int64 id = 1;
+}
+
+message RoleResp {
+  int64           id         = 1;
+  string          name       = 2;
+  repeated string privileges = 3;
+}
+
+message RoleListResp {
+  repeated RoleResp roles = 1;
+}
