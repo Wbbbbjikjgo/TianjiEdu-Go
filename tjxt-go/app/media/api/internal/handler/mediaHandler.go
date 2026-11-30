@@ -8,11 +8,22 @@ import (
 	"time"
 
 	"tjxt/common/core/response"
+	pbCourse "tjxt/rpc/course"
+	pbLearning "tjxt/rpc/learning"
+	pbUser "tjxt/rpc/user"
 
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/pathvar"
 	"gorm.io/gorm"
 )
+
+// Deps 媒资 API 依赖（DB + 其它模块 RPC）
+type Deps struct {
+	DB          *gorm.DB
+	CourseRpc   pbCourse.CourseServiceClient
+	LearningRpc pbLearning.LearningServiceClient
+	UserRpc     pbUser.UserServiceClient
+}
 
 // File 文件表
 type File struct {
@@ -37,6 +48,7 @@ type Media struct {
 	RequestID string  `gorm:"column:request_id" json:"requestId"`
 	Status    int     `gorm:"column:status" json:"status"`
 	Size      int64   `gorm:"column:size" json:"size"`
+	Creater   int64   `gorm:"column:creater" json:"creater"`
 }
 
 func (Media) TableName() string { return "media" }
@@ -110,11 +122,11 @@ func DeleteFile(db *gorm.DB) http.HandlerFunc {
 
 // ========== 媒资 ==========
 
-// MediaPage 媒资分页
-func MediaPage(db *gorm.DB) http.HandlerFunc {
+// MediaPage 媒资分页，并补充引用次数(Course RPC)与创建人昵称(User RPC)
+func MediaPage(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		page, pageSize := pageParams(r)
-		query := db.Model(&Media{}).Where("deleted = 0")
+		query := deps.DB.Model(&Media{}).Where("deleted = 0")
 		if name := r.URL.Query().Get("filename"); name != "" {
 			query = query.Where("filename LIKE ?", "%"+name+"%")
 		}
@@ -123,7 +135,43 @@ func MediaPage(db *gorm.DB) http.HandlerFunc {
 		var list []Media
 		query.Offset((page - 1) * pageSize).Limit(pageSize).Order("id DESC").Find(&list)
 		pages := (total + int64(pageSize) - 1) / int64(pageSize)
-		response.OkPage(w, r, total, pages, list)
+
+		ids := make([]int64, 0, len(list))
+		creatorIds := make([]int64, 0, len(list))
+		for _, m := range list {
+			ids = append(ids, m.ID)
+			if m.Creater > 0 {
+				creatorIds = append(creatorIds, m.Creater)
+			}
+		}
+
+		quoteMap := make(map[int64]int32)
+		if deps.CourseRpc != nil && len(ids) > 0 {
+			if resp, err := deps.CourseRpc.MediaUserInfo(r.Context(), &pbCourse.MediaIdsReq{MediaIds: ids}); err == nil {
+				for _, it := range resp.Items {
+					quoteMap[it.MediaId] = it.QuoteNum
+				}
+			}
+		}
+		nameMap := make(map[int64]string)
+		if deps.UserRpc != nil && len(creatorIds) > 0 {
+			if resp, err := deps.UserRpc.QueryUserByIds(r.Context(), &pbUser.UserIdsReq{Ids: creatorIds}); err == nil {
+				for _, u := range resp.Users {
+					nameMap[u.Id] = u.Username
+				}
+			}
+		}
+
+		items := make([]map[string]interface{}, 0, len(list))
+		for _, m := range list {
+			items = append(items, map[string]interface{}{
+				"id": m.ID, "fileId": m.FileID, "filename": m.Filename, "mediaUrl": m.MediaUrl,
+				"coverUrl": m.CoverUrl, "duration": m.Duration, "requestId": m.RequestID,
+				"status": m.Status, "size": m.Size, "creater": m.Creater,
+				"useTimes": quoteMap[m.ID], "createrName": nameMap[m.Creater],
+			})
+		}
+		response.OkPage(w, r, total, pages, items)
 	}
 }
 
@@ -157,24 +205,64 @@ func MediaUploadSignature(db *gorm.DB) http.HandlerFunc {
 	}
 }
 
-// MediaPlaySignature 播放签名（模拟）
-func MediaPlaySignature(db *gorm.DB) http.HandlerFunc {
+// MediaPlaySignature 播放签名（对齐 Java：Course.sectionInfo + Learning.isLessonValid）
+func MediaPlaySignature(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id := r.URL.Query().Get("mediaId")
-		response.OkWithData(w, r, map[string]string{
-			"playUrl":   "https://vod.example.com/play/" + id,
+		sectionId, _ := strconv.ParseInt(r.URL.Query().Get("sectionId"), 10, 64)
+		if sectionId == 0 || deps.CourseRpc == nil {
+			response.Fail(w, r, "参数错误")
+			return
+		}
+
+		section, err := deps.CourseRpc.SectionInfo(r.Context(), &pbCourse.SectionIdReq{Id: sectionId})
+		if err != nil {
+			response.Fail(w, r, "课时不存在")
+			return
+		}
+
+		// 是否已购买该课程
+		valid := false
+		if deps.LearningRpc != nil {
+			if v, err := deps.LearningRpc.IsLessonValid(r.Context(), &pbLearning.CourseIdReq{CourseId: section.CourseId}); err == nil && v.LessonId > 0 {
+				valid = true
+			}
+		}
+		if !valid && !section.Trailer {
+			response.Fail(w, r, "该课程未购买，无法播放")
+			return
+		}
+
+		var media Media
+		if err := deps.DB.Where("id = ? AND deleted = 0", section.MediaId).First(&media).Error; err != nil {
+			response.Fail(w, r, "媒资不存在")
+			return
+		}
+
+		result := map[string]interface{}{
+			"fileId":    media.FileID,
 			"signature": "mock-signature",
-		})
+			"playUrl":   fmt.Sprintf("https://vod.example.com/play/%d", media.ID),
+		}
+		if !valid {
+			result["freeDuration"] = section.FreeDuration
+		}
+		response.OkWithData(w, r, result)
 	}
 }
 
-// MediaPreviewSignature 预览签名（模拟）
-func MediaPreviewSignature(db *gorm.DB) http.HandlerFunc {
+// MediaPreviewSignature 预览签名（管理端，根据 mediaId）
+func MediaPreviewSignature(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id := r.URL.Query().Get("mediaId")
-		response.OkWithData(w, r, map[string]string{
-			"previewUrl": "https://vod.example.com/preview/" + id,
+		mediaId, _ := strconv.ParseInt(r.URL.Query().Get("mediaId"), 10, 64)
+		var media Media
+		if err := deps.DB.Where("id = ? AND deleted = 0", mediaId).First(&media).Error; err != nil {
+			response.Fail(w, r, "媒资不存在")
+			return
+		}
+		response.OkWithData(w, r, map[string]interface{}{
+			"fileId":     media.FileID,
 			"signature":  "mock-signature",
+			"previewUrl": fmt.Sprintf("https://vod.example.com/preview/%d", media.ID),
 		})
 	}
 }

@@ -7,11 +7,18 @@ import (
 
 	"tjxt/common/core/ctxdata"
 	"tjxt/common/core/response"
+	pbCourse "tjxt/rpc/course"
 
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/pathvar"
 	"gorm.io/gorm"
 )
+
+// Deps 促销 API 依赖（DB + 其它模块 RPC）
+type Deps struct {
+	DB        *gorm.DB
+	CourseRpc pbCourse.CourseServiceClient
+}
 
 // Coupon 优惠券规则表
 type Coupon struct {
@@ -30,6 +37,7 @@ type Coupon struct {
 	UsedNum           int       `gorm:"column:used_num" json:"usedNum"`
 	UserLimit         int       `gorm:"column:user_limit" json:"userLimit"`
 	CreateTime        time.Time `gorm:"column:create_time" json:"createTime"`
+	ScopeNames        []string  `gorm:"-" json:"scopeNames,omitempty"` // 作用范围课程名（Course RPC）
 }
 
 func (Coupon) TableName() string { return "coupon" }
@@ -121,17 +129,46 @@ func CouponPage(db *gorm.DB) http.HandlerFunc {
 	}
 }
 
-// CouponDetail 优惠券详情
-func CouponDetail(db *gorm.DB) http.HandlerFunc {
+// CouponDetail 优惠券详情，并补充作用范围课程名（Course RPC getSimpleInfoList）
+func CouponDetail(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
 		var c Coupon
-		if err := db.Where("id = ?", id).First(&c).Error; err != nil {
+		if err := deps.DB.Where("id = ?", id).First(&c).Error; err != nil {
 			response.Fail(w, r, "优惠券不存在")
 			return
 		}
+
+		c.ScopeNames = deps.scopeCourseNames(r, c.ID)
 		response.OkWithData(w, r, c)
 	}
+}
+
+// scopeCourseNames 查询优惠券作用范围中的课程名
+func (d *Deps) scopeCourseNames(r *http.Request, couponId int64) []string {
+	// coupon_scope.type: 1-分类, 2-课程
+	type scopeRow struct {
+		BizID int64 `gorm:"column:biz_id"`
+	}
+	var scopes []scopeRow
+	d.DB.Table("coupon_scope").Select("biz_id").Where("coupon_id = ? AND type = 2", couponId).Find(&scopes)
+	if len(scopes) == 0 || d.CourseRpc == nil {
+		return nil
+	}
+
+	ids := make([]int64, 0, len(scopes))
+	for _, s := range scopes {
+		ids = append(ids, s.BizID)
+	}
+	resp, err := d.CourseRpc.GetSimpleInfoList(r.Context(), &pbCourse.CourseIdsReq{Ids: ids})
+	if err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(resp.Items))
+	for _, item := range resp.Items {
+		names = append(names, item.Name)
+	}
+	return names
 }
 
 // ListCoupons 可领取的优惠券列表

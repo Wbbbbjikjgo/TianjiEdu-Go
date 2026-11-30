@@ -5,14 +5,18 @@ import (
 	"fmt"
 	"net/http"
 
-	"tjxt/common/middleware"
-
 	"tjxt/app/media/api/internal/handler"
 	"tjxt/common/core/response"
+	"tjxt/common/middleware"
 	"tjxt/pkg/nacos"
+	pbCourse "tjxt/rpc/course"
+	pbLearning "tjxt/rpc/learning"
+	pbUser "tjxt/rpc/user"
 
 	"github.com/zeromicro/go-zero/core/conf"
+	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/rest"
+	"github.com/zeromicro/go-zero/zrpc"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -26,6 +30,15 @@ type Config struct {
 	Redis struct {
 		Host string
 		Type string
+	}
+	CourseRpc struct {
+		Target string
+	}
+	LearningRpc struct {
+		Target string
+	}
+	UserRpc struct {
+		Target string
 	}
 }
 
@@ -42,6 +55,33 @@ func main() {
 		panic("MySQL连接失败: " + err.Error())
 	}
 
+	var courseRpc pbCourse.CourseServiceClient
+	if c.CourseRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.CourseRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Course RPC 失败: %v", err)
+		} else {
+			courseRpc = pbCourse.NewCourseServiceClient(cli.Conn())
+		}
+	}
+	var learningRpc pbLearning.LearningServiceClient
+	if c.LearningRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.LearningRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Learning RPC 失败: %v", err)
+		} else {
+			learningRpc = pbLearning.NewLearningServiceClient(cli.Conn())
+		}
+	}
+	var userRpc pbUser.UserServiceClient
+	if c.UserRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.UserRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 User RPC 失败: %v", err)
+		} else {
+			userRpc = pbUser.NewUserServiceClient(cli.Conn())
+		}
+	}
+
+	deps := &handler.Deps{DB: db, CourseRpc: courseRpc, LearningRpc: learningRpc, UserRpc: userRpc}
+
 	server := rest.MustNewServer(c.RestConf)
 	server.Use(middleware.UserInfo)
 	defer server.Stop()
@@ -53,11 +93,11 @@ func main() {
 		{Method: http.MethodGet, Path: "/files/:id", Handler: handler.GetFileInfo(db)},
 		{Method: http.MethodDelete, Path: "/files/:id", Handler: handler.DeleteFile(db)},
 		// ===== 媒资 =====
-		{Method: http.MethodGet, Path: "/medias", Handler: handler.MediaPage(db)},
+		{Method: http.MethodGet, Path: "/medias", Handler: handler.MediaPage(deps)},
 		{Method: http.MethodPost, Path: "/medias", Handler: handler.SaveMedia(db)},
 		{Method: http.MethodGet, Path: "/medias/signature/upload", Handler: handler.MediaUploadSignature(db)},
-		{Method: http.MethodGet, Path: "/medias/signature/play", Handler: handler.MediaPlaySignature(db)},
-		{Method: http.MethodGet, Path: "/medias/signature/preview", Handler: handler.MediaPreviewSignature(db)},
+		{Method: http.MethodGet, Path: "/medias/signature/play", Handler: handler.MediaPlaySignature(deps)},
+		{Method: http.MethodGet, Path: "/medias/signature/preview", Handler: handler.MediaPreviewSignature(deps)},
 		{Method: http.MethodDelete, Path: "/medias", Handler: handler.BatchDeleteMedia(db)},
 		{Method: http.MethodDelete, Path: "/medias/:mediaId", Handler: handler.DeleteMedia(db)},
 	})

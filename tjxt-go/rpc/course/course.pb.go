@@ -255,6 +255,10 @@ type SectionInfoResp struct {
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Type          int32                  `protobuf:"varint,3,opt,name=type,proto3" json:"type,omitempty"`
 	Duration      int32                  `protobuf:"varint,4,opt,name=duration,proto3" json:"duration,omitempty"`
+	CourseId      int64                  `protobuf:"varint,5,opt,name=course_id,json=courseId,proto3" json:"course_id,omitempty"`
+	MediaId       int64                  `protobuf:"varint,6,opt,name=media_id,json=mediaId,proto3" json:"media_id,omitempty"`
+	Trailer       bool                   `protobuf:"varint,7,opt,name=trailer,proto3" json:"trailer,omitempty"`                               // 是否支持试看
+	FreeDuration  int32                  `protobuf:"varint,8,opt,name=free_duration,json=freeDuration,proto3" json:"free_duration,omitempty"` // 免费试看时长（秒）
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -313,6 +317,34 @@ func (x *SectionInfoResp) GetType() int32 {
 func (x *SectionInfoResp) GetDuration() int32 {
 	if x != nil {
 		return x.Duration
+	}
+	return 0
+}
+
+func (x *SectionInfoResp) GetCourseId() int64 {
+	if x != nil {
+		return x.CourseId
+	}
+	return 0
+}
+
+func (x *SectionInfoResp) GetMediaId() int64 {
+	if x != nil {
+		return x.MediaId
+	}
+	return 0
+}
+
+func (x *SectionInfoResp) GetTrailer() bool {
+	if x != nil {
+		return x.Trailer
+	}
+	return false
+}
+
+func (x *SectionInfoResp) GetFreeDuration() int32 {
+	if x != nil {
+		return x.FreeDuration
 	}
 	return 0
 }
@@ -1775,12 +1807,16 @@ const file_course_proto_rawDesc = "" +
 	"\x1aSubNumAndCourseNumListResp\x124\n" +
 	"\x05items\x18\x01 \x03(\v2\x1e.course.SubNumAndCourseNumRespR\x05items\"\x1e\n" +
 	"\fSectionIdReq\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\x03R\x02id\"e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\"\xdc\x01\n" +
 	"\x0fSectionInfoResp\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04type\x18\x03 \x01(\x05R\x04type\x12\x1a\n" +
-	"\bduration\x18\x04 \x01(\x05R\bduration\"*\n" +
+	"\bduration\x18\x04 \x01(\x05R\bduration\x12\x1b\n" +
+	"\tcourse_id\x18\x05 \x01(\x03R\bcourseId\x12\x19\n" +
+	"\bmedia_id\x18\x06 \x01(\x03R\amediaId\x12\x18\n" +
+	"\atrailer\x18\a \x01(\bR\atrailer\x12#\n" +
+	"\rfree_duration\x18\b \x01(\x05R\ffreeDuration\"*\n" +
 	"\vMediaIdsReq\x12\x1b\n" +
 	"\tmedia_ids\x18\x01 \x03(\x03R\bmediaIds\"H\n" +
 	"\x0eMediaQuoteResp\x12\x19\n" +

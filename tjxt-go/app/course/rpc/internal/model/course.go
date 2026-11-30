@@ -43,6 +43,7 @@ type Catalogue struct {
 	Type              int    `gorm:"column:type" json:"type"`
 	CourseID          int64  `gorm:"column:course_id" json:"courseId"`
 	ParentCatalogueID int64  `gorm:"column:parent_catalogue_id" json:"parentCatalogueId"`
+	Trailer           int    `gorm:"column:trailer" json:"trailer"`
 	MediaID           *int64 `gorm:"column:media_id" json:"mediaId"`
 	MediaDuration     int    `gorm:"column:media_duration" json:"mediaDuration"`
 	CIndex            int    `gorm:"column:c_index" json:"cIndex"`

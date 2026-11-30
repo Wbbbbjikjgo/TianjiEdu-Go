@@ -49,10 +49,14 @@ message SectionIdReq {
 }
 
 message SectionInfoResp {
-  int64  id       = 1;
-  string name     = 2;
-  int32  type     = 3;
-  int32  duration = 4;
+  int64  id            = 1;
+  string name          = 2;
+  int32  type          = 3;
+  int32  duration      = 4;
+  int64  course_id     = 5;
+  int64  media_id      = 6;
+  bool   trailer       = 7; // 是否支持试看
+  int32  free_duration = 8; // 免费试看时长（秒）
 }
 
 message MediaIdsReq {

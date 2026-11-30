@@ -1,4 +1,4 @@
-﻿package config
+package config
 
 import "github.com/zeromicro/go-zero/rest"
 

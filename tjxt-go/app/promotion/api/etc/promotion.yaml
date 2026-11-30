@@ -11,6 +11,10 @@ Redis:
   Pass: ""
   Key: promotion
 
+# 依赖的其它模块 RPC（优惠券作用范围课程名）
+CourseRpc:
+  Target: localhost:9083
+
 Nacos:
   Host: localhost
   Port: 8848

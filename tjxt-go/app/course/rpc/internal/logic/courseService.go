@@ -59,11 +59,19 @@ func (l *CourseServiceServer) SectionInfo(ctx context.Context, in *pb.SectionIdR
 	if err := l.svcCtx.DB.Where("id = ? AND deleted = 0", in.Id).First(&c).Error; err != nil {
 		return nil, status.Error(codes.NotFound, "课时不存在")
 	}
+	var mediaId int64
+	if c.MediaID != nil {
+		mediaId = *c.MediaID
+	}
 	return &pb.SectionInfoResp{
-		Id:       c.ID,
-		Name:     c.Name,
-		Type:     int32(c.Type),
-		Duration: int32(c.MediaDuration),
+		Id:           c.ID,
+		Name:         c.Name,
+		Type:         int32(c.Type),
+		Duration:     int32(c.MediaDuration),
+		CourseId:     c.CourseID,
+		MediaId:      mediaId,
+		Trailer:      c.Trailer == 1,
+		FreeDuration: 300,
 	}, nil
 }
 

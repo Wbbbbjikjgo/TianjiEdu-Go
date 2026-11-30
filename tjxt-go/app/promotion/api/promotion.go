@@ -10,9 +10,12 @@ import (
 	"tjxt/app/promotion/api/internal/handler"
 	"tjxt/common/core/response"
 	"tjxt/pkg/nacos"
+	pbCourse "tjxt/rpc/course"
 
 	"github.com/zeromicro/go-zero/core/conf"
+	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/rest"
+	"github.com/zeromicro/go-zero/zrpc"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -26,6 +29,9 @@ type Config struct {
 	Redis struct {
 		Host string
 		Type string
+	}
+	CourseRpc struct {
+		Target string
 	}
 }
 
@@ -42,6 +48,16 @@ func main() {
 		panic("MySQL连接失败: " + err.Error())
 	}
 
+	var courseRpc pbCourse.CourseServiceClient
+	if c.CourseRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.CourseRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Course RPC 失败: %v", err)
+		} else {
+			courseRpc = pbCourse.NewCourseServiceClient(cli.Conn())
+		}
+	}
+	deps := &handler.Deps{DB: db, CourseRpc: courseRpc}
+
 	server := rest.MustNewServer(c.RestConf)
 	server.Use(middleware.UserInfo)
 	defer server.Stop()
@@ -52,7 +68,7 @@ func main() {
 		{Method: http.MethodPost, Path: "/coupons", Handler: handler.CreateCoupon(db)},
 		{Method: http.MethodGet, Path: "/coupons/page", Handler: handler.CouponPage(db)},
 		{Method: http.MethodGet, Path: "/coupons/list", Handler: handler.ListCoupons(db)},
-		{Method: http.MethodGet, Path: "/coupons/:id", Handler: handler.CouponDetail(db)},
+		{Method: http.MethodGet, Path: "/coupons/:id", Handler: handler.CouponDetail(deps)},
 		{Method: http.MethodPut, Path: "/coupons/:id/issue", Handler: handler.IssueCoupon(db)},
 		{Method: http.MethodPut, Path: "/coupons/:id/pause", Handler: handler.PauseCoupon(db)},
 		{Method: http.MethodDelete, Path: "/coupons/:id", Handler: handler.DeleteCoupon(db)},
