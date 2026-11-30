@@ -8,7 +8,7 @@ import (
 type Config struct {
 	rest.RestConf
 	Nacos nacos.NacosConfig
-	AI struct {
+	AI    struct {
 		DashScope struct {
 			ApiKey string
 			Model  string
@@ -31,19 +31,26 @@ type Config struct {
 		Type string
 		Pass string
 	}
+	// 依赖的其它模块 RPC（课程搜索：Search 查ID → Course 查详情）
+	SearchRpc struct {
+		Target string
+	}
+	CourseRpc struct {
+		Target string
+	}
 	// MCP外部技能服务器（可选）name -> endpoint
 	MCP map[string]string `json:",optional"`
 	// Skill数据目录（.md技能文件存储位置）
 	SkillDataDir string `json:",optional"`
 	// RAG知识库配置
 	RAG struct {
-		EmbeddingAPIKey  string `json:",optional"`      // Embedding API Key（默认复用DashScope）
+		EmbeddingAPIKey  string `json:",optional"` // Embedding API Key（默认复用DashScope）
 		EmbeddingModel   string `json:",default=text-embedding-v2"`
 		EmbeddingBase    string `json:",default=https://dashscope.aliyuncs.com/compatible-mode/v1"`
 		EmbeddingDim     int    `json:",default=1536"`
 		QdrantURL        string `json:",default=http://localhost:6333"`
 		QdrantCollection string `json:",default=rag_knowledge"`
-		CohereAPIKey     string `json:",optional"`      // Cohere Rerank API Key
+		CohereAPIKey     string `json:",optional"` // Cohere Rerank API Key
 		RerankModel      string `json:",default=rerank-multilingual-v2.0"`
 		RerankTopN       int    `json:",default=3"`
 		SearchTopK       int    `json:",default=10"`

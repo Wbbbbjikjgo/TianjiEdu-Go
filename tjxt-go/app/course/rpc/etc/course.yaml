@@ -10,6 +10,12 @@ Redis:
   Pass: ""
   Key: course
 
+# 依赖的其它模块 RPC
+TradeRpc:
+  Target: localhost:9087
+UserRpc:
+  Target: localhost:9082
+
 Nacos:
   Host: localhost
   Port: 8848

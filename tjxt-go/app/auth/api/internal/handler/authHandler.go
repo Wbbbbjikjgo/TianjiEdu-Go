@@ -7,6 +7,7 @@ import (
 
 	"tjxt/app/auth/api/internal/svc"
 	"tjxt/common/core/response"
+	pbUser "tjxt/rpc/user"
 
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/zeromicro/go-zero/rest/httpx"
@@ -81,24 +82,51 @@ func Login(ctx *svc.ServiceContext, accessSecret string, accessExpire int64) htt
 			return
 		}
 
-		// 查询用户
-		var user User
-		if err := ctx.UserDB.Where("cell_phone = ? AND status = 1", req.CellPhone).First(&user).Error; err != nil {
-			response.Fail(w, r, "手机号或密码错误")
-			return
-		}
+		// 登录校验：优先调用 User RPC，未配置时降级直连用户库
+		var (
+			userId    int64
+			username  string
+			cellPhone = req.CellPhone
+			userType  int
+		)
 
-		// 验证密码
-		if user.Password != req.Password {
-			response.Fail(w, r, "手机号或密码错误")
-			return
+		if ctx.UserRpc != nil {
+			resp, err := ctx.UserRpc.QueryUserDetail(r.Context(), &pbUser.LoginReq{
+				CellPhone: req.CellPhone,
+				Password:  req.Password,
+			})
+			if err != nil {
+				response.Fail(w, r, "手机号或密码错误")
+				return
+			}
+			if resp.Status != 1 {
+				response.Fail(w, r, "账号已被禁用")
+				return
+			}
+			userId = resp.UserId
+			username = resp.Username
+			userType = int(resp.Type)
+		} else {
+			var user User
+			if err := ctx.UserDB.Where("cell_phone = ? AND status = 1", req.CellPhone).First(&user).Error; err != nil {
+				response.Fail(w, r, "手机号或密码错误")
+				return
+			}
+			if user.Password != req.Password {
+				response.Fail(w, r, "手机号或密码错误")
+				return
+			}
+			userId = user.ID
+			username = user.Username
+			cellPhone = user.CellPhone
+			userType = user.Type
 		}
 
 		// 生成JWT Token
 		now := time.Now().Unix()
 		claims := jwt.MapClaims{
-			"userId": user.ID,
-			"type":   user.Type,
+			"userId": userId,
+			"type":   userType,
 		}
 		token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 		token.Header["alg"] = "HS256"
@@ -114,10 +142,10 @@ func Login(ctx *svc.ServiceContext, accessSecret string, accessExpire int64) htt
 		response.OkWithData(w, r, map[string]interface{}{
 			"token": tokenStr,
 			"user": map[string]interface{}{
-				"id":       user.ID,
-				"username": user.Username,
-				"nickname": user.Username,
-				"cellPhone": user.CellPhone,
+				"id":        userId,
+				"username":  username,
+				"nickname":  username,
+				"cellPhone": cellPhone,
 			},
 		})
 	}

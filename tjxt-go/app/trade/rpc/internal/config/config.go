@@ -12,4 +12,8 @@ type Config struct {
 	MySQL struct {
 		DataSource string
 	}
+	// 依赖的其它模块 RPC（课程信息通过 Course RPC 获取，而不是直接查课程库）
+	CourseRpc struct {
+		Target string
+	}
 }

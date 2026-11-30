@@ -32,6 +32,12 @@ Redis:
   Pass: ""
   Key: aigc-api
 
+# 依赖的其它模块 RPC（课程搜索）
+SearchRpc:
+  Target: localhost:9085
+CourseRpc:
+  Target: localhost:9083
+
 Log:
   Mode: console
   Level: info

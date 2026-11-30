@@ -5,6 +5,7 @@ import (
 
 	"tjxt/app/learning/rpc/internal/model"
 	"tjxt/app/learning/rpc/internal/svc"
+	pbCourse "tjxt/rpc/course"
 	pb "tjxt/rpc/learning"
 
 	"google.golang.org/grpc/codes"
@@ -56,7 +57,7 @@ func (l *LearningServiceServer) QueryLearningRecordByCourse(ctx context.Context,
 		return &pb.LearningLessonResp{CourseId: in.CourseId}, nil
 	}
 
-	total := l.totalSections(in.CourseId)
+	total := l.totalSections(ctx, in.CourseId)
 	progress := int32(0)
 	if total > 0 {
 		progress = int32(lesson.LearnedSections) * 100 / total
@@ -70,8 +71,15 @@ func (l *LearningServiceServer) QueryLearningRecordByCourse(ctx context.Context,
 	}, nil
 }
 
-// totalSections 查询课程总节数（跨库查询课程信息）
-func (l *LearningServiceServer) totalSections(courseId int64) int32 {
+// totalSections 查询课程总节数：优先调用 Course RPC，未配置时降级查库
+func (l *LearningServiceServer) totalSections(ctx context.Context, courseId int64) int32 {
+	if l.svcCtx.CourseRpc != nil {
+		resp, err := l.svcCtx.CourseRpc.BaseInfo(ctx, &pbCourse.CourseBaseReq{Id: courseId})
+		if err == nil {
+			return resp.Sections
+		}
+	}
+
 	type row struct {
 		SectionNum int32 `gorm:"column:section_num"`
 	}

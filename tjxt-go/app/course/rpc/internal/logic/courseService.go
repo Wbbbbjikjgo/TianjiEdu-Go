@@ -6,6 +6,8 @@ import (
 	"tjxt/app/course/rpc/internal/model"
 	"tjxt/app/course/rpc/internal/svc"
 	pb "tjxt/rpc/course"
+	pbTrade "tjxt/rpc/trade"
+	pbUser "tjxt/rpc/user"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -104,7 +106,7 @@ func (l *CourseServiceServer) GetSearchInfo(ctx context.Context, in *pb.CourseId
 		CategoryIdLv3: c.ThirdCateId,
 		Free:          c.Free == 1,
 		Type:          int32(c.CourseType),
-		Sold:          l.soldCount(c.ID),
+		Sold:          l.soldCount(ctx, c.ID),
 		Price:         int32(c.Price),
 		Score:         int32(c.Score),
 		Teacher:       teacher,
@@ -152,8 +154,8 @@ func (l *CourseServiceServer) GetCourseInfoById(ctx context.Context, in *pb.Cour
 		CoverUrl:    c.CoverUrl,
 		Intro:       l.courseIntro(c.ID),
 		TeacherId:   teacher,
-		TeacherName: l.teacherName(teacher),
-		Sold:        l.soldCount(c.ID),
+		TeacherName: l.teacherName(ctx, teacher),
+		Sold:        l.soldCount(ctx, c.ID),
 		Sections:    int32(c.SectionNum),
 	}, nil
 }
@@ -172,7 +174,7 @@ func (l *CourseServiceServer) BaseInfo(ctx context.Context, in *pb.CourseBaseReq
 		Price:    int32(c.Price),
 		CoverUrl: c.CoverUrl,
 		Intro:    l.courseIntro(c.ID),
-		Sold:     l.soldCount(c.ID),
+		Sold:     l.soldCount(ctx, c.ID),
 		Sections: int32(c.SectionNum),
 	}, nil
 }
@@ -256,8 +258,17 @@ func (l *CourseServiceServer) firstTeachers(courseIds []int64) map[int64]int64 {
 	return result
 }
 
-// soldCount 统计课程销量（跨库查询交易明细）
-func (l *CourseServiceServer) soldCount(courseId int64) int32 {
+// soldCount 统计课程销量（优先调用 Trade RPC，未配置时降级查库）
+func (l *CourseServiceServer) soldCount(ctx context.Context, courseId int64) int32 {
+	if l.svcCtx.TradeRpc != nil {
+		resp, err := l.svcCtx.TradeRpc.CountEnrollNumOfCourse(ctx, &pbTrade.CourseIdsReq{
+			CourseIds: []int64{courseId},
+		})
+		if err == nil {
+			return resp.EnrollMap[courseId]
+		}
+	}
+
 	var count int64
 	l.svcCtx.DB.Table("tj_trade.order_detail").Where("course_id = ?", courseId).Count(&count)
 	return int32(count)
@@ -270,11 +281,25 @@ func (l *CourseServiceServer) courseIntro(courseId int64) string {
 	return content.CourseIntroduce
 }
 
-// teacherName 查询教师姓名（跨库查询用户详情）
-func (l *CourseServiceServer) teacherName(teacherId int64) string {
+// teacherName 查询教师姓名（优先调用 User RPC，未配置时降级查库）
+func (l *CourseServiceServer) teacherName(ctx context.Context, teacherId int64) string {
 	if teacherId == 0 {
 		return ""
 	}
+
+	if l.svcCtx.UserRpc != nil {
+		resp, err := l.svcCtx.UserRpc.QueryTeachersByIds(ctx, &pbUser.UserIdsReq{
+			Ids: []int64{teacherId},
+		})
+		if err == nil {
+			for _, t := range resp.Teachers {
+				if t.Id == teacherId {
+					return t.Name
+				}
+			}
+		}
+	}
+
 	type row struct {
 		Name string `gorm:"column:name"`
 	}

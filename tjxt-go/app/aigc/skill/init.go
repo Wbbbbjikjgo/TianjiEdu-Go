@@ -4,17 +4,26 @@ import (
 	"context"
 	"encoding/json"
 
+	pbCourse "tjxt/rpc/course"
+	pbSearch "tjxt/rpc/search"
+
 	"github.com/zeromicro/go-zero/core/logx"
 	"gorm.io/gorm"
 )
 
 // Init 初始化整个 Skill + MCP + Tool 系统
-func Init(db *gorm.DB, mcpConfigs map[string]string, skillDataDir string) {
+func Init(
+	db *gorm.DB,
+	searchRpc pbSearch.SearchServiceClient,
+	courseRpc pbCourse.CourseServiceClient,
+	mcpConfigs map[string]string,
+	skillDataDir string,
+) {
 	// 1. 初始化 Skill 管理器（目录结构）
 	InitManager(skillDataDir)
 
-	// 2. 初始化内部工具注册表（后端接口调用）
-	InitToolRegistry(db)
+	// 2. 初始化内部工具注册表（优先走 RPC，未配置时查库）
+	InitToolRegistry(db, searchRpc, courseRpc)
 
 	// 3. 初始化 MCP 注册表（外部工具服务器）
 	registry := InitMCPRegistry()

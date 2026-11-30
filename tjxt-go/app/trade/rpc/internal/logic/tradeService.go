@@ -5,6 +5,7 @@ import (
 
 	"tjxt/app/trade/rpc/internal/model"
 	"tjxt/app/trade/rpc/internal/svc"
+	pbCourse "tjxt/rpc/course"
 	pb "tjxt/rpc/trade"
 
 	"google.golang.org/grpc/codes"
@@ -96,29 +97,16 @@ func (l *TradeServiceServer) GetPurchaseInfoOfCourse(ctx context.Context, in *pb
 
 // PrePlaceOrder 预下单
 func (l *TradeServiceServer) PrePlaceOrder(ctx context.Context, in *pb.CourseIdsReq) (*pb.OrderConfirmResp, error) {
-	type courseRow struct {
-		ID       int64  `gorm:"column:id"`
-		Name     string `gorm:"column:name"`
-		Price    int    `gorm:"column:price"`
-		CoverUrl string `gorm:"column:cover_url"`
-	}
-
-	var courses []courseRow
-	if err := l.svcCtx.DB.Table("tj_course.course").
-		Select("id, name, price, cover_url").
-		Where("id IN ? AND deleted = 0", in.CourseIds).
-		Find(&courses).Error; err != nil {
-		return nil, status.Error(codes.Internal, "查询课程失败: "+err.Error())
-	}
+	courses := l.loadCourses(ctx, in.CourseIds)
 
 	resp := &pb.OrderConfirmResp{Courses: make([]*pb.OrderCourseInfo, 0, len(courses))}
 	total := int32(0)
 	for _, c := range courses {
-		total += int32(c.Price)
+		total += c.Price
 		resp.Courses = append(resp.Courses, &pb.OrderCourseInfo{
 			CourseId: c.ID,
 			Name:     c.Name,
-			Price:    int32(c.Price),
+			Price:    c.Price,
 			CoverUrl: c.CoverUrl,
 		})
 	}
@@ -140,28 +128,76 @@ func (l *TradeServiceServer) AddCourse2Cart(ctx context.Context, in *pb.CartAddR
 		return &pb.Empty{}, nil
 	}
 
-	type courseRow struct {
-		Name     string `gorm:"column:name"`
-		Price    int    `gorm:"column:price"`
-		CoverUrl string `gorm:"column:cover_url"`
+	courses := l.loadCourses(ctx, []int64{in.CourseId})
+	if len(courses) == 0 {
+		return nil, status.Error(codes.NotFound, "课程不存在")
 	}
-	var c courseRow
-	if err := l.svcCtx.DB.Table("tj_course.course").
-		Select("name, price, cover_url").
-		Where("id = ? AND deleted = 0", in.CourseId).
-		Scan(&c).Error; err != nil {
-		return nil, status.Error(codes.Internal, "查询课程失败: "+err.Error())
-	}
+	c := courses[0]
 
 	cart := model.Cart{
 		UserID:     in.UserId,
 		CourseID:   in.CourseId,
 		CourseName: c.Name,
-		Price:      c.Price,
+		Price:      int(c.Price),
 		CoverUrl:   c.CoverUrl,
 	}
 	if err := l.svcCtx.DB.Create(&cart).Error; err != nil {
 		return nil, status.Error(codes.Internal, "加入购物车失败: "+err.Error())
 	}
 	return &pb.Empty{}, nil
+}
+
+// ===== 辅助方法 =====
+
+type courseInfo struct {
+	ID       int64
+	Name     string
+	Price    int32
+	CoverUrl string
+}
+
+// loadCourses 获取课程信息：优先调用 Course RPC，未配置时降级查库
+func (l *TradeServiceServer) loadCourses(ctx context.Context, ids []int64) []courseInfo {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	if l.svcCtx.CourseRpc != nil {
+		resp, err := l.svcCtx.CourseRpc.GetSimpleInfoList(ctx, &pbCourse.CourseIdsReq{Ids: ids})
+		if err == nil {
+			result := make([]courseInfo, 0, len(resp.Items))
+			for _, c := range resp.Items {
+				result = append(result, courseInfo{
+					ID:       c.Id,
+					Name:     c.Name,
+					Price:    c.Price,
+					CoverUrl: c.CoverUrl,
+				})
+			}
+			return result
+		}
+	}
+
+	type courseRow struct {
+		ID       int64  `gorm:"column:id"`
+		Name     string `gorm:"column:name"`
+		Price    int    `gorm:"column:price"`
+		CoverUrl string `gorm:"column:cover_url"`
+	}
+	var rows []courseRow
+	l.svcCtx.DB.Table("tj_course.course").
+		Select("id, name, price, cover_url").
+		Where("id IN ? AND deleted = 0", ids).
+		Find(&rows)
+
+	result := make([]courseInfo, 0, len(rows))
+	for _, c := range rows {
+		result = append(result, courseInfo{
+			ID:       c.ID,
+			Name:     c.Name,
+			Price:    int32(c.Price),
+			CoverUrl: c.CoverUrl,
+		})
+	}
+	return result
 }

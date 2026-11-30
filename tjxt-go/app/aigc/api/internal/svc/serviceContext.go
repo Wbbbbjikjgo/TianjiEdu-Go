@@ -10,11 +10,14 @@ import (
 	"tjxt/app/aigc/rag"
 	"tjxt/app/aigc/skill"
 	aigctool "tjxt/app/aigc/tool"
+	pbCourse "tjxt/rpc/course"
+	pbSearch "tjxt/rpc/search"
 
+	"github.com/cloudwego/eino-ext/components/model/qwen"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino-ext/components/model/qwen"
 	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/zrpc"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"gorm.io/driver/mysql"
@@ -28,6 +31,9 @@ type ServiceContext struct {
 	ChatModel  model.ToolCallingChatModel
 	RedisMem   *memory.RedisMemory
 	CourseTool tool.InvokableTool
+	// 依赖的其它模块 RPC
+	SearchRpc pbSearch.SearchServiceClient
+	CourseRpc pbCourse.CourseServiceClient
 	// 多智能体
 	RouteAgent     *agent.RouteAgent
 	ChatAgent      *agent.ChatAgent
@@ -51,6 +57,24 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		panic("MySQL连接失败: " + err.Error())
 	}
 
+	// 初始化依赖的其它模块 RPC 客户端：课程搜索走 Search(查ID) + Course(查详情)
+	var searchRpc pbSearch.SearchServiceClient
+	if c.SearchRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.SearchRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Search RPC 失败: %v", err)
+		} else {
+			searchRpc = pbSearch.NewSearchServiceClient(cli.Conn())
+		}
+	}
+	var courseRpc pbCourse.CourseServiceClient
+	if c.CourseRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.CourseRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Course RPC 失败: %v", err)
+		} else {
+			courseRpc = pbCourse.NewCourseServiceClient(cli.Conn())
+		}
+	}
+
 	// 初始化 Qwen ChatModel（DashScope/通义千问）
 	chatModel, err := qwen.NewChatModel(context.Background(), &qwen.ChatModelConfig{
 		APIKey:  c.AI.DashScope.ApiKey,
@@ -67,9 +91,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		Password: c.Redis.Pass,
 	})
 
-	// 初始化课程查询工具
+	// 初始化课程查询工具（优先走 RPC）
 	courseTool := aigctool.NewCourseTool(func(ctx context.Context, params *aigctool.CourseQueryParams) (*aigctool.CourseQueryResult, error) {
-		return queryCoursesFromDB(gormDB, params)
+		return queryCourses(ctx, gormDB, searchRpc, courseRpc, params)
 	})
 
 	// ===== 初始化多智能体 =====
@@ -113,7 +137,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 			mcpEndpoints[name] = endpoint
 		}
 	}
-	skill.Init(gormDB, mcpEndpoints, c.SkillDataDir)
+	skill.Init(gormDB, searchRpc, courseRpc, mcpEndpoints, c.SkillDataDir)
 
 	// ===== 初始化 RAG 知识库管线 =====
 	var ragPipeline *rag.Pipeline
@@ -128,6 +152,8 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		ChatModel:      chatModel,
 		RedisMem:       redisMem,
 		CourseTool:     courseTool,
+		SearchRpc:      searchRpc,
+		CourseRpc:      courseRpc,
 		RouteAgent:     routeAgent,
 		ChatAgent:      chatAgent,
 		RecommendAgent: recommendAgent,
@@ -181,7 +207,57 @@ func initRAGPipeline(c config.Config) *rag.Pipeline {
 	return pipeline
 }
 
-// queryCoursesFromDB 从数据库查询课程（供Tool调用）
+// queryCourses 课程查询：优先走 Search RPC(查ID) + Course RPC(查详情)，失败降级查库
+func queryCourses(
+	ctx context.Context,
+	db *gorm.DB,
+	searchRpc pbSearch.SearchServiceClient,
+	courseRpc pbCourse.CourseServiceClient,
+	params *aigctool.CourseQueryParams,
+) (*aigctool.CourseQueryResult, error) {
+	if searchRpc != nil && courseRpc != nil && params.Keyword != "" {
+		idsResp, err := searchRpc.QueryCoursesIdByName(ctx, &pbSearch.KeywordReq{Keyword: params.Keyword})
+		if err == nil && len(idsResp.Ids) > 0 {
+			limit := params.PageSize
+			if limit <= 0 {
+				limit = 5
+			}
+			ids := idsResp.Ids
+			if len(ids) > limit {
+				ids = ids[:limit]
+			}
+
+			result := &aigctool.CourseQueryResult{Courses: make([]aigctool.CourseInfo, 0, len(ids))}
+			for _, id := range ids {
+				info, err := courseRpc.GetSearchInfo(ctx, &pbCourse.CourseIdReq{Id: id})
+				if err != nil {
+					continue
+				}
+				if params.Free != nil && *params.Free && !info.Free {
+					continue
+				}
+				result.Courses = append(result.Courses, aigctool.CourseInfo{
+					ID:            info.Id,
+					Name:          info.Name,
+					CoverUrl:      info.CoverUrl,
+					Price:         int(info.Price),
+					Free:          boolToInt(info.Free),
+					Score:         int(info.Score),
+					SectionNum:    int(info.Sections),
+					MediaDuration: 0,
+				})
+			}
+			result.Total = len(result.Courses)
+			if result.Total > 0 {
+				return result, nil
+			}
+		}
+	}
+
+	return queryCoursesFromDB(db, params)
+}
+
+// queryCoursesFromDB 从数据库查询课程（RPC 不可用时的降级实现）
 func queryCoursesFromDB(db *gorm.DB, params *aigctool.CourseQueryParams) (*aigctool.CourseQueryResult, error) {
 	type Course struct {
 		ID            int64  `gorm:"column:id"`
@@ -222,4 +298,11 @@ func queryCoursesFromDB(db *gorm.DB, params *aigctool.CourseQueryParams) (*aigct
 		})
 	}
 	return result, nil
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
