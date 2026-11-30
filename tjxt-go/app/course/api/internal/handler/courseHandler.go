@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"time"
 
 	"tjxt/app/course/api/internal/model"
 	"tjxt/app/course/api/internal/svc"
@@ -402,6 +403,94 @@ func GetCourseSubjects(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			items = append(items, item{SubjectID: s.SubjectID, Name: nameMap[s.SubjectID]})
 		}
 		response.OkWithData(w, r, items)
+	}
+}
+
+// ========== 课程其它接口（对齐 Java CourseController） ==========
+
+// CourseSimpleInfoList 批量查询课程简要信息
+func CourseSimpleInfoList(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		idsStr := r.URL.Query().Get("ids")
+		type C struct {
+			ID         int64  `gorm:"column:id" json:"id"`
+			Name       string `gorm:"column:name" json:"name"`
+			CoverUrl   string `gorm:"column:cover_url" json:"coverUrl"`
+			Price      int    `gorm:"column:price" json:"price"`
+			SectionNum int    `gorm:"column:section_num" json:"sectionNum"`
+		}
+		var list []C
+		svcCtx.DB.Raw("SELECT id, name, cover_url, price, section_num FROM course WHERE id IN (?) AND deleted = 0", idsStr).Scan(&list)
+		response.OkWithData(w, r, list)
+	}
+}
+
+// SaveCourseTeachers 保存课程教师
+func SaveCourseTeachers(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			CourseID   int64   `json:"courseId"`
+			TeacherIds []int64 `json:"teacherIds"`
+		}
+		if err := httpx.Parse(r, &req); err != nil || req.CourseID == 0 {
+			response.Fail(w, r, "参数错误")
+			return
+		}
+		svcCtx.DB.Exec("DELETE FROM course_teacher WHERE course_id = ?", req.CourseID)
+		base := time.Now().UnixNano() / 1e6
+		for i, tid := range req.TeacherIds {
+			svcCtx.DB.Exec("INSERT INTO course_teacher (id, course_id, teacher_id, is_show, c_index) VALUES (?, ?, ?, 1, ?)",
+				base+int64(i), req.CourseID, tid, i+1)
+		}
+		response.Ok(w, r)
+	}
+}
+
+// CatalogueIndexList 课程目录索引列表
+func CatalogueIndexList(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		courseId, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		var list []model.Catalogue
+		svcCtx.DB.Where("course_id = ? AND deleted = 0", courseId).Order("c_index ASC").Find(&list)
+		response.OkWithData(w, r, list)
+	}
+}
+
+// CheckBeforeUpShelf 上架前校验
+func CheckBeforeUpShelf(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		courseId, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		var sectionWithoutMedia, practiceCount, subjectCount int64
+		svcCtx.DB.Raw("SELECT COUNT(*) FROM course_catalogue WHERE course_id = ? AND type = 2 AND (media_id IS NULL OR media_id = 0) AND deleted = 0", courseId).Scan(&sectionWithoutMedia)
+		svcCtx.DB.Raw("SELECT COUNT(*) FROM course_catalogue WHERE course_id = ? AND type = 3 AND deleted = 0", courseId).Scan(&practiceCount)
+		svcCtx.DB.Raw("SELECT COUNT(*) FROM course_subject WHERE course_id = ?", courseId).Scan(&subjectCount)
+
+		pass := sectionWithoutMedia == 0 && (practiceCount == 0 || subjectCount > 0)
+		response.OkWithData(w, r, map[string]interface{}{
+			"pass":                pass,
+			"sectionWithoutMedia": sectionWithoutMedia,
+			"practiceCount":       practiceCount,
+			"subjectCount":        subjectCount,
+		})
+	}
+}
+
+// SaveCourseMedia 保存小节媒资
+func SaveCourseMedia(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		courseId, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		var req struct {
+			CatalogueID int64  `json:"catalogueId"`
+			MediaID     int64  `json:"mediaId"`
+			VideoName   string `json:"videoName"`
+		}
+		if err := httpx.Parse(r, &req); err != nil || req.CatalogueID == 0 {
+			response.Fail(w, r, "参数错误")
+			return
+		}
+		svcCtx.DB.Model(&model.Catalogue{}).Where("id = ? AND course_id = ?", req.CatalogueID, courseId).
+			Updates(map[string]interface{}{"media_id": req.MediaID, "video_name": req.VideoName})
+		response.Ok(w, r)
 	}
 }
 
