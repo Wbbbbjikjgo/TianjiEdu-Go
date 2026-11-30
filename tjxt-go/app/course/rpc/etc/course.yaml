@@ -17,6 +17,8 @@ UserRpc:
   Target: localhost:9082
 LearningRpc:
   Target: localhost:9088
+ExamRpc:
+  Target: localhost:9091
 
 Nacos:
   Host: localhost

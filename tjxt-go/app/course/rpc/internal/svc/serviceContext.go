@@ -2,6 +2,7 @@ package svc
 
 import (
 	"tjxt/app/course/rpc/internal/config"
+	pbExam "tjxt/rpc/exam"
 	pbLearning "tjxt/rpc/learning"
 	pbTrade "tjxt/rpc/trade"
 	pbUser "tjxt/rpc/user"
@@ -18,6 +19,7 @@ type ServiceContext struct {
 	TradeRpc    pbTrade.TradeServiceClient
 	UserRpc     pbUser.UserServiceClient
 	LearningRpc pbLearning.LearningServiceClient
+	ExamRpc     pbExam.ExamServiceClient
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
@@ -47,6 +49,12 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		logx.Errorf("连接 Learning RPC 失败: %v", err)
 	} else if client != nil {
 		ctx.LearningRpc = pbLearning.NewLearningServiceClient(client.Conn())
+	}
+
+	if client, err := newRpcClient(c.ExamRpc.Target); err != nil {
+		logx.Errorf("连接 Exam RPC 失败: %v", err)
+	} else if client != nil {
+		ctx.ExamRpc = pbExam.NewExamServiceClient(client.Conn())
 	}
 
 	return ctx

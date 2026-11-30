@@ -11,6 +11,14 @@ Redis:
   Pass: ""
   Key: learning
 
+# 依赖的其它模块 RPC（补充课程名/用户昵称/点赞）
+CourseRpc:
+  Target: localhost:9083
+UserRpc:
+  Target: localhost:9082
+RemarkRpc:
+  Target: localhost:9089
+
 Nacos:
   Host: localhost
   Port: 8848

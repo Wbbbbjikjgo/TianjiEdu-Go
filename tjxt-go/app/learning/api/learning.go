@@ -5,14 +5,18 @@ import (
 	"fmt"
 	"net/http"
 
-	"tjxt/common/middleware"
-
 	"tjxt/app/learning/api/internal/handler"
 	"tjxt/common/core/response"
+	"tjxt/common/middleware"
 	"tjxt/pkg/nacos"
+	pbCourse "tjxt/rpc/course"
+	pbRemark "tjxt/rpc/remark"
+	pbUser "tjxt/rpc/user"
 
 	"github.com/zeromicro/go-zero/core/conf"
+	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/rest"
+	"github.com/zeromicro/go-zero/zrpc"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -26,6 +30,16 @@ type Config struct {
 	Redis struct {
 		Host string
 		Type string
+	}
+	// 依赖的其它模块 RPC（用于补充课程名/用户昵称/点赞）
+	CourseRpc struct {
+		Target string
+	}
+	UserRpc struct {
+		Target string
+	}
+	RemarkRpc struct {
+		Target string
 	}
 }
 
@@ -41,6 +55,33 @@ func main() {
 	if err != nil {
 		panic("MySQL连接失败: " + err.Error())
 	}
+
+	var courseRpc pbCourse.CourseServiceClient
+	if c.CourseRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.CourseRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Course RPC 失败: %v", err)
+		} else {
+			courseRpc = pbCourse.NewCourseServiceClient(cli.Conn())
+		}
+	}
+	var userRpc pbUser.UserServiceClient
+	if c.UserRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.UserRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 User RPC 失败: %v", err)
+		} else {
+			userRpc = pbUser.NewUserServiceClient(cli.Conn())
+		}
+	}
+	var remarkRpc pbRemark.RemarkServiceClient
+	if c.RemarkRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.RemarkRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Remark RPC 失败: %v", err)
+		} else {
+			remarkRpc = pbRemark.NewRemarkServiceClient(cli.Conn())
+		}
+	}
+
+	deps := &handler.Deps{DB: db, CourseRpc: courseRpc, UserRpc: userRpc, RemarkRpc: remarkRpc}
 
 	server := rest.MustNewServer(c.RestConf)
 	server.Use(middleware.UserInfo)
@@ -62,7 +103,7 @@ func main() {
 		{Method: http.MethodPost, Path: "/learning-records", Handler: handler.SaveLearningRecord(db)},
 		// ===== 笔记 =====
 		{Method: http.MethodPost, Path: "/notes", Handler: handler.NoteCreate(db)},
-		{Method: http.MethodGet, Path: "/notes/page", Handler: handler.NotePage(db)},
+		{Method: http.MethodGet, Path: "/notes/page", Handler: handler.NotePage(deps)},
 		{Method: http.MethodPut, Path: "/notes/:id", Handler: handler.NoteUpdate(db)},
 		{Method: http.MethodDelete, Path: "/notes/:id", Handler: handler.NoteDelete(db)},
 		// ===== 积分 / 榜单 / 签到 =====
@@ -72,10 +113,10 @@ func main() {
 		{Method: http.MethodGet, Path: "/sign-records", Handler: handler.QuerySign(db)},
 		// ===== 互动问答 =====
 		{Method: http.MethodPost, Path: "/questions", Handler: handler.InteractionQuestionCreate(db)},
-		{Method: http.MethodGet, Path: "/questions/page", Handler: handler.InteractionQuestionPage(db)},
-		{Method: http.MethodGet, Path: "/questions/:id", Handler: handler.InteractionQuestionDetail(db)},
+		{Method: http.MethodGet, Path: "/questions/page", Handler: handler.InteractionQuestionPage(deps)},
+		{Method: http.MethodGet, Path: "/questions/:id", Handler: handler.InteractionQuestionDetail(deps)},
 		{Method: http.MethodPost, Path: "/replies", Handler: handler.InteractionReplyCreate(db)},
-		{Method: http.MethodGet, Path: "/replies/page", Handler: handler.InteractionReplyPage(db)},
+		{Method: http.MethodGet, Path: "/replies/page", Handler: handler.InteractionReplyPage(deps)},
 	})
 
 	fmt.Printf("learning API服务启动在端口 %d\n", c.Port)

@@ -878,6 +878,8 @@ type CourseFullInfoResp struct {
 	Sold          int32                  `protobuf:"varint,9,opt,name=sold,proto3" json:"sold,omitempty"`
 	Sections      int32                  `protobuf:"varint,10,opt,name=sections,proto3" json:"sections,omitempty"`
 	LearnNum      int32                  `protobuf:"varint,11,opt,name=learn_num,json=learnNum,proto3" json:"learn_num,omitempty"` // 学习人数（调用 Learning RPC）
+	Teachers      []*CourseTeacherInfo   `protobuf:"bytes,12,rep,name=teachers,proto3" json:"teachers,omitempty"`                  // 教师信息（调用 User RPC）
+	Catalogues    []*CatalogueNode       `protobuf:"bytes,13,rep,name=catalogues,proto3" json:"catalogues,omitempty"`              // 目录（含题目总分，调用 Exam RPC）
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -989,6 +991,196 @@ func (x *CourseFullInfoResp) GetLearnNum() int32 {
 	return 0
 }
 
+func (x *CourseFullInfoResp) GetTeachers() []*CourseTeacherInfo {
+	if x != nil {
+		return x.Teachers
+	}
+	return nil
+}
+
+func (x *CourseFullInfoResp) GetCatalogues() []*CatalogueNode {
+	if x != nil {
+		return x.Catalogues
+	}
+	return nil
+}
+
+type CourseTeacherInfo struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Icon          string                 `protobuf:"bytes,3,opt,name=icon,proto3" json:"icon,omitempty"`
+	Intro         string                 `protobuf:"bytes,4,opt,name=intro,proto3" json:"intro,omitempty"`
+	Job           string                 `protobuf:"bytes,5,opt,name=job,proto3" json:"job,omitempty"`
+	UserId        int64                  `protobuf:"varint,6,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CourseTeacherInfo) Reset() {
+	*x = CourseTeacherInfo{}
+	mi := &file_course_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CourseTeacherInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CourseTeacherInfo) ProtoMessage() {}
+
+func (x *CourseTeacherInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_course_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CourseTeacherInfo.ProtoReflect.Descriptor instead.
+func (*CourseTeacherInfo) Descriptor() ([]byte, []int) {
+	return file_course_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *CourseTeacherInfo) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *CourseTeacherInfo) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CourseTeacherInfo) GetIcon() string {
+	if x != nil {
+		return x.Icon
+	}
+	return ""
+}
+
+func (x *CourseTeacherInfo) GetIntro() string {
+	if x != nil {
+		return x.Intro
+	}
+	return ""
+}
+
+func (x *CourseTeacherInfo) GetJob() string {
+	if x != nil {
+		return x.Job
+	}
+	return ""
+}
+
+func (x *CourseTeacherInfo) GetUserId() int64 {
+	if x != nil {
+		return x.UserId
+	}
+	return 0
+}
+
+type CatalogueNode struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Id                int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name              string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Type              int32                  `protobuf:"varint,3,opt,name=type,proto3" json:"type,omitempty"`
+	ParentCatalogueId int64                  `protobuf:"varint,4,opt,name=parent_catalogue_id,json=parentCatalogueId,proto3" json:"parent_catalogue_id,omitempty"`
+	CourseId          int64                  `protobuf:"varint,5,opt,name=course_id,json=courseId,proto3" json:"course_id,omitempty"`
+	MediaDuration     int32                  `protobuf:"varint,6,opt,name=media_duration,json=mediaDuration,proto3" json:"media_duration,omitempty"`
+	Score             int32                  `protobuf:"varint,7,opt,name=score,proto3" json:"score,omitempty"` // 题目总分（Exam RPC）
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *CatalogueNode) Reset() {
+	*x = CatalogueNode{}
+	mi := &file_course_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CatalogueNode) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CatalogueNode) ProtoMessage() {}
+
+func (x *CatalogueNode) ProtoReflect() protoreflect.Message {
+	mi := &file_course_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CatalogueNode.ProtoReflect.Descriptor instead.
+func (*CatalogueNode) Descriptor() ([]byte, []int) {
+	return file_course_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *CatalogueNode) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *CatalogueNode) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CatalogueNode) GetType() int32 {
+	if x != nil {
+		return x.Type
+	}
+	return 0
+}
+
+func (x *CatalogueNode) GetParentCatalogueId() int64 {
+	if x != nil {
+		return x.ParentCatalogueId
+	}
+	return 0
+}
+
+func (x *CatalogueNode) GetCourseId() int64 {
+	if x != nil {
+		return x.CourseId
+	}
+	return 0
+}
+
+func (x *CatalogueNode) GetMediaDuration() int32 {
+	if x != nil {
+		return x.MediaDuration
+	}
+	return 0
+}
+
+func (x *CatalogueNode) GetScore() int32 {
+	if x != nil {
+		return x.Score
+	}
+	return 0
+}
+
 type CourseBaseReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -999,7 +1191,7 @@ type CourseBaseReq struct {
 
 func (x *CourseBaseReq) Reset() {
 	*x = CourseBaseReq{}
-	mi := &file_course_proto_msgTypes[16]
+	mi := &file_course_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1011,7 +1203,7 @@ func (x *CourseBaseReq) String() string {
 func (*CourseBaseReq) ProtoMessage() {}
 
 func (x *CourseBaseReq) ProtoReflect() protoreflect.Message {
-	mi := &file_course_proto_msgTypes[16]
+	mi := &file_course_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1024,7 +1216,7 @@ func (x *CourseBaseReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CourseBaseReq.ProtoReflect.Descriptor instead.
 func (*CourseBaseReq) Descriptor() ([]byte, []int) {
-	return file_course_proto_rawDescGZIP(), []int{16}
+	return file_course_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *CourseBaseReq) GetId() int64 {
@@ -1058,7 +1250,7 @@ type CourseBaseInfoResp struct {
 
 func (x *CourseBaseInfoResp) Reset() {
 	*x = CourseBaseInfoResp{}
-	mi := &file_course_proto_msgTypes[17]
+	mi := &file_course_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1070,7 +1262,7 @@ func (x *CourseBaseInfoResp) String() string {
 func (*CourseBaseInfoResp) ProtoMessage() {}
 
 func (x *CourseBaseInfoResp) ProtoReflect() protoreflect.Message {
-	mi := &file_course_proto_msgTypes[17]
+	mi := &file_course_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1083,7 +1275,7 @@ func (x *CourseBaseInfoResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CourseBaseInfoResp.ProtoReflect.Descriptor instead.
 func (*CourseBaseInfoResp) Descriptor() ([]byte, []int) {
-	return file_course_proto_rawDescGZIP(), []int{17}
+	return file_course_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CourseBaseInfoResp) GetId() int64 {
@@ -1158,7 +1350,7 @@ type SubjectIdsReq struct {
 
 func (x *SubjectIdsReq) Reset() {
 	*x = SubjectIdsReq{}
-	mi := &file_course_proto_msgTypes[18]
+	mi := &file_course_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1170,7 +1362,7 @@ func (x *SubjectIdsReq) String() string {
 func (*SubjectIdsReq) ProtoMessage() {}
 
 func (x *SubjectIdsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_course_proto_msgTypes[18]
+	mi := &file_course_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1183,7 +1375,7 @@ func (x *SubjectIdsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubjectIdsReq.ProtoReflect.Descriptor instead.
 func (*SubjectIdsReq) Descriptor() ([]byte, []int) {
-	return file_course_proto_rawDescGZIP(), []int{18}
+	return file_course_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SubjectIdsReq) GetIds() []int64 {
@@ -1203,7 +1395,7 @@ type SubjectResp struct {
 
 func (x *SubjectResp) Reset() {
 	*x = SubjectResp{}
-	mi := &file_course_proto_msgTypes[19]
+	mi := &file_course_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1215,7 +1407,7 @@ func (x *SubjectResp) String() string {
 func (*SubjectResp) ProtoMessage() {}
 
 func (x *SubjectResp) ProtoReflect() protoreflect.Message {
-	mi := &file_course_proto_msgTypes[19]
+	mi := &file_course_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1228,7 +1420,7 @@ func (x *SubjectResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubjectResp.ProtoReflect.Descriptor instead.
 func (*SubjectResp) Descriptor() ([]byte, []int) {
-	return file_course_proto_rawDescGZIP(), []int{19}
+	return file_course_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SubjectResp) GetId() int64 {
@@ -1254,7 +1446,7 @@ type SubjectListResp struct {
 
 func (x *SubjectListResp) Reset() {
 	*x = SubjectListResp{}
-	mi := &file_course_proto_msgTypes[20]
+	mi := &file_course_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1266,7 +1458,7 @@ func (x *SubjectListResp) String() string {
 func (*SubjectListResp) ProtoMessage() {}
 
 func (x *SubjectListResp) ProtoReflect() protoreflect.Message {
-	mi := &file_course_proto_msgTypes[20]
+	mi := &file_course_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1279,7 +1471,7 @@ func (x *SubjectListResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubjectListResp.ProtoReflect.Descriptor instead.
 func (*SubjectListResp) Descriptor() ([]byte, []int) {
-	return file_course_proto_rawDescGZIP(), []int{20}
+	return file_course_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SubjectListResp) GetItems() []*SubjectResp {
@@ -1298,7 +1490,7 @@ type CatalogueIdsReq struct {
 
 func (x *CatalogueIdsReq) Reset() {
 	*x = CatalogueIdsReq{}
-	mi := &file_course_proto_msgTypes[21]
+	mi := &file_course_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1310,7 +1502,7 @@ func (x *CatalogueIdsReq) String() string {
 func (*CatalogueIdsReq) ProtoMessage() {}
 
 func (x *CatalogueIdsReq) ProtoReflect() protoreflect.Message {
-	mi := &file_course_proto_msgTypes[21]
+	mi := &file_course_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1323,7 +1515,7 @@ func (x *CatalogueIdsReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogueIdsReq.ProtoReflect.Descriptor instead.
 func (*CatalogueIdsReq) Descriptor() ([]byte, []int) {
-	return file_course_proto_rawDescGZIP(), []int{21}
+	return file_course_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CatalogueIdsReq) GetIds() []int64 {
@@ -1346,7 +1538,7 @@ type CatalogueResp struct {
 
 func (x *CatalogueResp) Reset() {
 	*x = CatalogueResp{}
-	mi := &file_course_proto_msgTypes[22]
+	mi := &file_course_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1358,7 +1550,7 @@ func (x *CatalogueResp) String() string {
 func (*CatalogueResp) ProtoMessage() {}
 
 func (x *CatalogueResp) ProtoReflect() protoreflect.Message {
-	mi := &file_course_proto_msgTypes[22]
+	mi := &file_course_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1371,7 +1563,7 @@ func (x *CatalogueResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogueResp.ProtoReflect.Descriptor instead.
 func (*CatalogueResp) Descriptor() ([]byte, []int) {
-	return file_course_proto_rawDescGZIP(), []int{22}
+	return file_course_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *CatalogueResp) GetId() int64 {
@@ -1418,7 +1610,7 @@ type CatalogueListResp struct {
 
 func (x *CatalogueListResp) Reset() {
 	*x = CatalogueListResp{}
-	mi := &file_course_proto_msgTypes[23]
+	mi := &file_course_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1430,7 +1622,7 @@ func (x *CatalogueListResp) String() string {
 func (*CatalogueListResp) ProtoMessage() {}
 
 func (x *CatalogueListResp) ProtoReflect() protoreflect.Message {
-	mi := &file_course_proto_msgTypes[23]
+	mi := &file_course_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1443,7 +1635,7 @@ func (x *CatalogueListResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogueListResp.ProtoReflect.Descriptor instead.
 func (*CatalogueListResp) Descriptor() ([]byte, []int) {
-	return file_course_proto_rawDescGZIP(), []int{23}
+	return file_course_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *CatalogueListResp) GetItems() []*CatalogueResp {
@@ -1465,7 +1657,7 @@ type CategoryBasicResp struct {
 
 func (x *CategoryBasicResp) Reset() {
 	*x = CategoryBasicResp{}
-	mi := &file_course_proto_msgTypes[24]
+	mi := &file_course_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1477,7 +1669,7 @@ func (x *CategoryBasicResp) String() string {
 func (*CategoryBasicResp) ProtoMessage() {}
 
 func (x *CategoryBasicResp) ProtoReflect() protoreflect.Message {
-	mi := &file_course_proto_msgTypes[24]
+	mi := &file_course_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1490,7 +1682,7 @@ func (x *CategoryBasicResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CategoryBasicResp.ProtoReflect.Descriptor instead.
 func (*CategoryBasicResp) Descriptor() ([]byte, []int) {
-	return file_course_proto_rawDescGZIP(), []int{24}
+	return file_course_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *CategoryBasicResp) GetId() int64 {
@@ -1530,7 +1722,7 @@ type CategoryBasicListResp struct {
 
 func (x *CategoryBasicListResp) Reset() {
 	*x = CategoryBasicListResp{}
-	mi := &file_course_proto_msgTypes[25]
+	mi := &file_course_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1542,7 +1734,7 @@ func (x *CategoryBasicListResp) String() string {
 func (*CategoryBasicListResp) ProtoMessage() {}
 
 func (x *CategoryBasicListResp) ProtoReflect() protoreflect.Message {
-	mi := &file_course_proto_msgTypes[25]
+	mi := &file_course_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1555,7 +1747,7 @@ func (x *CategoryBasicListResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CategoryBasicListResp.ProtoReflect.Descriptor instead.
 func (*CategoryBasicListResp) Descriptor() ([]byte, []int) {
-	return file_course_proto_rawDescGZIP(), []int{25}
+	return file_course_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *CategoryBasicListResp) GetItems() []*CategoryBasicResp {
@@ -1627,7 +1819,7 @@ const file_course_proto_rawDesc = "" +
 	"\rCourseFullReq\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12%\n" +
 	"\x0ewith_catalogue\x18\x02 \x01(\bR\rwithCatalogue\x12#\n" +
-	"\rwith_teachers\x18\x03 \x01(\bR\fwithTeachers\"\xa4\x02\n" +
+	"\rwith_teachers\x18\x03 \x01(\bR\fwithTeachers\"\x92\x03\n" +
 	"\x12CourseFullInfoResp\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -1641,7 +1833,26 @@ const file_course_proto_rawDesc = "" +
 	"\x04sold\x18\t \x01(\x05R\x04sold\x12\x1a\n" +
 	"\bsections\x18\n" +
 	" \x01(\x05R\bsections\x12\x1b\n" +
-	"\tlearn_num\x18\v \x01(\x05R\blearnNum\"1\n" +
+	"\tlearn_num\x18\v \x01(\x05R\blearnNum\x125\n" +
+	"\bteachers\x18\f \x03(\v2\x19.course.CourseTeacherInfoR\bteachers\x125\n" +
+	"\n" +
+	"catalogues\x18\r \x03(\v2\x15.course.CatalogueNodeR\n" +
+	"catalogues\"\x8c\x01\n" +
+	"\x11CourseTeacherInfo\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04icon\x18\x03 \x01(\tR\x04icon\x12\x14\n" +
+	"\x05intro\x18\x04 \x01(\tR\x05intro\x12\x10\n" +
+	"\x03job\x18\x05 \x01(\tR\x03job\x12\x17\n" +
+	"\auser_id\x18\x06 \x01(\x03R\x06userId\"\xd1\x01\n" +
+	"\rCatalogueNode\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04type\x18\x03 \x01(\x05R\x04type\x12.\n" +
+	"\x13parent_catalogue_id\x18\x04 \x01(\x03R\x11parentCatalogueId\x12\x1b\n" +
+	"\tcourse_id\x18\x05 \x01(\x03R\bcourseId\x12%\n" +
+	"\x0emedia_duration\x18\x06 \x01(\x05R\rmediaDuration\x12\x14\n" +
+	"\x05score\x18\a \x01(\x05R\x05score\"1\n" +
 	"\rCourseBaseReq\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x10\n" +
 	"\x03see\x18\x02 \x01(\bR\x03see\"\xe2\x01\n" +
@@ -1703,7 +1914,7 @@ func file_course_proto_rawDescGZIP() []byte {
 	return file_course_proto_rawDescData
 }
 
-var file_course_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_course_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_course_proto_goTypes = []any{
 	(*Empty)(nil),                      // 0: course.Empty
 	(*TeacherIdsReq)(nil),              // 1: course.TeacherIdsReq
@@ -1721,49 +1932,53 @@ var file_course_proto_goTypes = []any{
 	(*CourseSimpleInfoListResp)(nil),   // 13: course.CourseSimpleInfoListResp
 	(*CourseFullReq)(nil),              // 14: course.CourseFullReq
 	(*CourseFullInfoResp)(nil),         // 15: course.CourseFullInfoResp
-	(*CourseBaseReq)(nil),              // 16: course.CourseBaseReq
-	(*CourseBaseInfoResp)(nil),         // 17: course.CourseBaseInfoResp
-	(*SubjectIdsReq)(nil),              // 18: course.SubjectIdsReq
-	(*SubjectResp)(nil),                // 19: course.SubjectResp
-	(*SubjectListResp)(nil),            // 20: course.SubjectListResp
-	(*CatalogueIdsReq)(nil),            // 21: course.CatalogueIdsReq
-	(*CatalogueResp)(nil),              // 22: course.CatalogueResp
-	(*CatalogueListResp)(nil),          // 23: course.CatalogueListResp
-	(*CategoryBasicResp)(nil),          // 24: course.CategoryBasicResp
-	(*CategoryBasicListResp)(nil),      // 25: course.CategoryBasicListResp
+	(*CourseTeacherInfo)(nil),          // 16: course.CourseTeacherInfo
+	(*CatalogueNode)(nil),              // 17: course.CatalogueNode
+	(*CourseBaseReq)(nil),              // 18: course.CourseBaseReq
+	(*CourseBaseInfoResp)(nil),         // 19: course.CourseBaseInfoResp
+	(*SubjectIdsReq)(nil),              // 20: course.SubjectIdsReq
+	(*SubjectResp)(nil),                // 21: course.SubjectResp
+	(*SubjectListResp)(nil),            // 22: course.SubjectListResp
+	(*CatalogueIdsReq)(nil),            // 23: course.CatalogueIdsReq
+	(*CatalogueResp)(nil),              // 24: course.CatalogueResp
+	(*CatalogueListResp)(nil),          // 25: course.CatalogueListResp
+	(*CategoryBasicResp)(nil),          // 26: course.CategoryBasicResp
+	(*CategoryBasicListResp)(nil),      // 27: course.CategoryBasicListResp
 }
 var file_course_proto_depIdxs = []int32{
 	2,  // 0: course.SubNumAndCourseNumListResp.items:type_name -> course.SubNumAndCourseNumResp
 	7,  // 1: course.MediaQuoteListResp.items:type_name -> course.MediaQuoteResp
 	12, // 2: course.CourseSimpleInfoListResp.items:type_name -> course.CourseSimpleInfoResp
-	19, // 3: course.SubjectListResp.items:type_name -> course.SubjectResp
-	22, // 4: course.CatalogueListResp.items:type_name -> course.CatalogueResp
-	24, // 5: course.CategoryBasicListResp.items:type_name -> course.CategoryBasicResp
-	1,  // 6: course.CourseService.InfoByTeacherIds:input_type -> course.TeacherIdsReq
-	4,  // 7: course.CourseService.SectionInfo:input_type -> course.SectionIdReq
-	6,  // 8: course.CourseService.MediaUserInfo:input_type -> course.MediaIdsReq
-	9,  // 9: course.CourseService.GetSearchInfo:input_type -> course.CourseIdReq
-	11, // 10: course.CourseService.GetSimpleInfoList:input_type -> course.CourseIdsReq
-	14, // 11: course.CourseService.GetCourseInfoById:input_type -> course.CourseFullReq
-	16, // 12: course.CourseService.BaseInfo:input_type -> course.CourseBaseReq
-	18, // 13: course.CourseService.QuerySubjectByIds:input_type -> course.SubjectIdsReq
-	21, // 14: course.CourseService.BatchQueryCatalogue:input_type -> course.CatalogueIdsReq
-	0,  // 15: course.CourseService.GetAllOfOneLevel:input_type -> course.Empty
-	3,  // 16: course.CourseService.InfoByTeacherIds:output_type -> course.SubNumAndCourseNumListResp
-	5,  // 17: course.CourseService.SectionInfo:output_type -> course.SectionInfoResp
-	8,  // 18: course.CourseService.MediaUserInfo:output_type -> course.MediaQuoteListResp
-	10, // 19: course.CourseService.GetSearchInfo:output_type -> course.CourseSearchResp
-	13, // 20: course.CourseService.GetSimpleInfoList:output_type -> course.CourseSimpleInfoListResp
-	15, // 21: course.CourseService.GetCourseInfoById:output_type -> course.CourseFullInfoResp
-	17, // 22: course.CourseService.BaseInfo:output_type -> course.CourseBaseInfoResp
-	20, // 23: course.CourseService.QuerySubjectByIds:output_type -> course.SubjectListResp
-	23, // 24: course.CourseService.BatchQueryCatalogue:output_type -> course.CatalogueListResp
-	25, // 25: course.CourseService.GetAllOfOneLevel:output_type -> course.CategoryBasicListResp
-	16, // [16:26] is the sub-list for method output_type
-	6,  // [6:16] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	16, // 3: course.CourseFullInfoResp.teachers:type_name -> course.CourseTeacherInfo
+	17, // 4: course.CourseFullInfoResp.catalogues:type_name -> course.CatalogueNode
+	21, // 5: course.SubjectListResp.items:type_name -> course.SubjectResp
+	24, // 6: course.CatalogueListResp.items:type_name -> course.CatalogueResp
+	26, // 7: course.CategoryBasicListResp.items:type_name -> course.CategoryBasicResp
+	1,  // 8: course.CourseService.InfoByTeacherIds:input_type -> course.TeacherIdsReq
+	4,  // 9: course.CourseService.SectionInfo:input_type -> course.SectionIdReq
+	6,  // 10: course.CourseService.MediaUserInfo:input_type -> course.MediaIdsReq
+	9,  // 11: course.CourseService.GetSearchInfo:input_type -> course.CourseIdReq
+	11, // 12: course.CourseService.GetSimpleInfoList:input_type -> course.CourseIdsReq
+	14, // 13: course.CourseService.GetCourseInfoById:input_type -> course.CourseFullReq
+	18, // 14: course.CourseService.BaseInfo:input_type -> course.CourseBaseReq
+	20, // 15: course.CourseService.QuerySubjectByIds:input_type -> course.SubjectIdsReq
+	23, // 16: course.CourseService.BatchQueryCatalogue:input_type -> course.CatalogueIdsReq
+	0,  // 17: course.CourseService.GetAllOfOneLevel:input_type -> course.Empty
+	3,  // 18: course.CourseService.InfoByTeacherIds:output_type -> course.SubNumAndCourseNumListResp
+	5,  // 19: course.CourseService.SectionInfo:output_type -> course.SectionInfoResp
+	8,  // 20: course.CourseService.MediaUserInfo:output_type -> course.MediaQuoteListResp
+	10, // 21: course.CourseService.GetSearchInfo:output_type -> course.CourseSearchResp
+	13, // 22: course.CourseService.GetSimpleInfoList:output_type -> course.CourseSimpleInfoListResp
+	15, // 23: course.CourseService.GetCourseInfoById:output_type -> course.CourseFullInfoResp
+	19, // 24: course.CourseService.BaseInfo:output_type -> course.CourseBaseInfoResp
+	22, // 25: course.CourseService.QuerySubjectByIds:output_type -> course.SubjectListResp
+	25, // 26: course.CourseService.BatchQueryCatalogue:output_type -> course.CatalogueListResp
+	27, // 27: course.CourseService.GetAllOfOneLevel:output_type -> course.CategoryBasicListResp
+	18, // [18:28] is the sub-list for method output_type
+	8,  // [8:18] is the sub-list for method input_type
+	8,  // [8:8] is the sub-list for extension type_name
+	8,  // [8:8] is the sub-list for extension extendee
+	0,  // [0:8] is the sub-list for field type_name
 }
 
 func init() { file_course_proto_init() }
@@ -1777,7 +1992,7 @@ func file_course_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_course_proto_rawDesc), len(file_course_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   26,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

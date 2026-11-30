@@ -23,4 +23,8 @@ type Config struct {
 	LearningRpc struct {
 		Target string
 	}
+	// 目录题目总分通过 Exam RPC 获取（对齐 Java 调用 ExamClient）
+	ExamRpc struct {
+		Target string
+	}
 }

@@ -1,12 +1,16 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"time"
 
 	"tjxt/common/core/ctxdata"
 	"tjxt/common/core/response"
+	pbCourse "tjxt/rpc/course"
+	pbRemark "tjxt/rpc/remark"
+	pbUser "tjxt/rpc/user"
 
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/pathvar"
@@ -337,11 +341,11 @@ func NoteCreate(db *gorm.DB) http.HandlerFunc {
 	}
 }
 
-// NotePage 笔记分页（我的笔记 / 课程笔记）
-func NotePage(db *gorm.DB) http.HandlerFunc {
+// NotePage 笔记分页（我的笔记 / 课程笔记），并补充课程名与作者昵称
+func NotePage(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		page, pageSize := pagination(r)
-		query := db.Model(&Note{})
+		query := deps.DB.Model(&Note{})
 		if r.URL.Query().Get("mine") == "true" {
 			query = query.Where("user_id = ?", currentUserId(r))
 		}
@@ -353,7 +357,26 @@ func NotePage(db *gorm.DB) http.HandlerFunc {
 		var list []Note
 		query.Offset((page - 1) * pageSize).Limit(pageSize).Order("create_time DESC").Find(&list)
 		pages := (total + int64(pageSize) - 1) / int64(pageSize)
-		response.OkPage(w, r, total, pages, list)
+
+		courseIds := make([]int64, 0, len(list))
+		userIds := make([]int64, 0, len(list))
+		for _, n := range list {
+			courseIds = append(courseIds, n.CourseID)
+			userIds = append(userIds, n.UserID)
+		}
+		courseNames := deps.courseNames(r.Context(), courseIds)
+		userNames := deps.userNames(r.Context(), userIds)
+
+		items := make([]map[string]interface{}, 0, len(list))
+		for _, n := range list {
+			items = append(items, map[string]interface{}{
+				"id": n.ID, "userId": n.UserID, "courseId": n.CourseID, "chapterId": n.ChapterID,
+				"sectionId": n.SectionID, "noteMoment": n.NoteMoment, "content": n.Content,
+				"isPrivate": n.IsPrivate, "hidden": n.Hidden, "authorId": n.AuthorID, "createTime": n.CreateTime,
+				"courseName": courseNames[n.CourseID], "userName": userNames[n.UserID],
+			})
+		}
+		response.OkPage(w, r, total, pages, items)
 	}
 }
 
@@ -465,11 +488,11 @@ func InteractionQuestionCreate(db *gorm.DB) http.HandlerFunc {
 	}
 }
 
-// InteractionQuestionPage 提问分页
-func InteractionQuestionPage(db *gorm.DB) http.HandlerFunc {
+// InteractionQuestionPage 提问分页，并补充课程名与提问人昵称
+func InteractionQuestionPage(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		page, pageSize := pagination(r)
-		query := db.Model(&InteractionQuestion{}).Where("hidden = 0")
+		query := deps.DB.Model(&InteractionQuestion{}).Where("hidden = 0")
 		if courseId := r.URL.Query().Get("courseId"); courseId != "" {
 			query = query.Where("course_id = ?", courseId)
 		}
@@ -478,22 +501,70 @@ func InteractionQuestionPage(db *gorm.DB) http.HandlerFunc {
 		var list []InteractionQuestion
 		query.Offset((page - 1) * pageSize).Limit(pageSize).Order("create_time DESC").Find(&list)
 		pages := (total + int64(pageSize) - 1) / int64(pageSize)
-		response.OkPage(w, r, total, pages, list)
+
+		courseIds := make([]int64, 0, len(list))
+		userIds := make([]int64, 0, len(list))
+		for _, q := range list {
+			courseIds = append(courseIds, q.CourseID)
+			userIds = append(userIds, q.UserID)
+		}
+		courseNames := deps.courseNames(r.Context(), courseIds)
+		userNames := deps.userNames(r.Context(), userIds)
+
+		items := make([]map[string]interface{}, 0, len(list))
+		for _, q := range list {
+			items = append(items, map[string]interface{}{
+				"id": q.ID, "title": q.Title, "description": q.Description, "courseId": q.CourseID,
+				"chapterId": q.ChapterID, "sectionId": q.SectionID, "userId": q.UserID,
+				"answerTimes": q.AnswerTimes, "anonymity": q.Anonymity, "hidden": q.Hidden,
+				"status": q.Status, "createTime": q.CreateTime,
+				"courseName": courseNames[q.CourseID], "userName": userNames[q.UserID],
+			})
+		}
+		response.OkPage(w, r, total, pages, items)
 	}
 }
 
-// InteractionQuestionDetail 提问详情
-func InteractionQuestionDetail(db *gorm.DB) http.HandlerFunc {
+// InteractionQuestionDetail 提问详情，补充提问人/回答人昵称、课程名、点赞状态
+func InteractionQuestionDetail(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
 		var q InteractionQuestion
-		if err := db.Where("id = ?", id).First(&q).Error; err != nil {
+		if err := deps.DB.Where("id = ?", id).First(&q).Error; err != nil {
 			response.Fail(w, r, "问题不存在")
 			return
 		}
 		var replies []InteractionReply
-		db.Where("question_id = ? AND hidden = 0", id).Order("create_time ASC").Find(&replies)
-		response.OkWithData(w, r, map[string]interface{}{"question": q, "replies": replies})
+		deps.DB.Where("question_id = ? AND hidden = 0", id).Order("create_time ASC").Find(&replies)
+
+		userIds := []int64{q.UserID}
+		replyIds := make([]int64, 0, len(replies))
+		for _, rep := range replies {
+			userIds = append(userIds, rep.UserID)
+			replyIds = append(replyIds, rep.ID)
+		}
+		userNames := deps.userNames(r.Context(), userIds)
+		courseNames := deps.courseNames(r.Context(), []int64{q.CourseID})
+		liked := deps.likedBizIds(r.Context(), currentUserId(r), replyIds)
+
+		replyItems := make([]map[string]interface{}, 0, len(replies))
+		for _, rep := range replies {
+			replyItems = append(replyItems, map[string]interface{}{
+				"id": rep.ID, "questionId": rep.QuestionID, "answerId": rep.AnswerID, "userId": rep.UserID,
+				"content": rep.Content, "replyTimes": rep.ReplyTimes, "likedTimes": rep.LikedTimes,
+				"hidden": rep.Hidden, "anonymity": rep.Anonymity, "createTime": rep.CreateTime,
+				"userName": userNames[rep.UserID], "liked": liked[rep.ID],
+			})
+		}
+
+		questionItem := map[string]interface{}{
+			"id": q.ID, "title": q.Title, "description": q.Description, "courseId": q.CourseID,
+			"chapterId": q.ChapterID, "sectionId": q.SectionID, "userId": q.UserID,
+			"answerTimes": q.AnswerTimes, "anonymity": q.Anonymity, "hidden": q.Hidden,
+			"status": q.Status, "createTime": q.CreateTime,
+			"courseName": courseNames[q.CourseID], "userName": userNames[q.UserID],
+		}
+		response.OkWithData(w, r, map[string]interface{}{"question": questionItem, "replies": replyItems})
 	}
 }
 
@@ -515,11 +586,11 @@ func InteractionReplyCreate(db *gorm.DB) http.HandlerFunc {
 	}
 }
 
-// InteractionReplyPage 回答分页
-func InteractionReplyPage(db *gorm.DB) http.HandlerFunc {
+// InteractionReplyPage 回答分页，并补充回答人昵称与点赞状态
+func InteractionReplyPage(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		page, pageSize := pagination(r)
-		query := db.Model(&InteractionReply{}).Where("hidden = 0")
+		query := deps.DB.Model(&InteractionReply{}).Where("hidden = 0")
 		if questionId := r.URL.Query().Get("questionId"); questionId != "" {
 			query = query.Where("question_id = ?", questionId)
 		}
@@ -528,6 +599,93 @@ func InteractionReplyPage(db *gorm.DB) http.HandlerFunc {
 		var list []InteractionReply
 		query.Offset((page - 1) * pageSize).Limit(pageSize).Order("create_time ASC").Find(&list)
 		pages := (total + int64(pageSize) - 1) / int64(pageSize)
-		response.OkPage(w, r, total, pages, list)
+
+		userIds := make([]int64, 0, len(list))
+		replyIds := make([]int64, 0, len(list))
+		for _, rep := range list {
+			userIds = append(userIds, rep.UserID)
+			replyIds = append(replyIds, rep.ID)
+		}
+		userNames := deps.userNames(r.Context(), userIds)
+		liked := deps.likedBizIds(r.Context(), currentUserId(r), replyIds)
+
+		items := make([]map[string]interface{}, 0, len(list))
+		for _, rep := range list {
+			items = append(items, map[string]interface{}{
+				"id": rep.ID, "questionId": rep.QuestionID, "answerId": rep.AnswerID, "userId": rep.UserID,
+				"content": rep.Content, "replyTimes": rep.ReplyTimes, "likedTimes": rep.LikedTimes,
+				"hidden": rep.Hidden, "anonymity": rep.Anonymity, "createTime": rep.CreateTime,
+				"userName": userNames[rep.UserID], "liked": liked[rep.ID],
+			})
+		}
+		response.OkPage(w, r, total, pages, items)
 	}
+}
+
+// ===== 依赖与 RPC 数据补充 =====
+
+// Deps 学习 API 依赖（DB + 其它模块 RPC）
+type Deps struct {
+	DB        *gorm.DB
+	CourseRpc pbCourse.CourseServiceClient
+	UserRpc   pbUser.UserServiceClient
+	RemarkRpc pbRemark.RemarkServiceClient
+}
+
+func dedupIds(ids []int64) []int64 {
+	seen := make(map[int64]struct{}, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+func (d *Deps) courseNames(ctx context.Context, ids []int64) map[int64]string {
+	result := make(map[int64]string)
+	ids = dedupIds(ids)
+	if d.CourseRpc == nil || len(ids) == 0 {
+		return result
+	}
+	if resp, err := d.CourseRpc.GetSimpleInfoList(ctx, &pbCourse.CourseIdsReq{Ids: ids}); err == nil {
+		for _, c := range resp.Items {
+			result[c.Id] = c.Name
+		}
+	}
+	return result
+}
+
+func (d *Deps) userNames(ctx context.Context, ids []int64) map[int64]string {
+	result := make(map[int64]string)
+	ids = dedupIds(ids)
+	if d.UserRpc == nil || len(ids) == 0 {
+		return result
+	}
+	if resp, err := d.UserRpc.QueryUserByIds(ctx, &pbUser.UserIdsReq{Ids: ids}); err == nil {
+		for _, u := range resp.Users {
+			result[u.Id] = u.Username
+		}
+	}
+	return result
+}
+
+func (d *Deps) likedBizIds(ctx context.Context, userId int64, ids []int64) map[int64]bool {
+	result := make(map[int64]bool)
+	ids = dedupIds(ids)
+	if d.RemarkRpc == nil || len(ids) == 0 {
+		return result
+	}
+	if resp, err := d.RemarkRpc.IsBizLiked(ctx, &pbRemark.BizIdsReq{BizIds: ids, UserId: userId}); err == nil {
+		for _, id := range resp.LikedBizIds {
+			result[id] = true
+		}
+	}
+	return result
 }

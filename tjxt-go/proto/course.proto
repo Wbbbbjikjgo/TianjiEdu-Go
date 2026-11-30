@@ -122,6 +122,27 @@ message CourseFullInfoResp {
   int32  sold         = 9;
   int32  sections     = 10;
   int32  learn_num    = 11; // 学习人数（调用 Learning RPC）
+  repeated CourseTeacherInfo teachers    = 12; // 教师信息（调用 User RPC）
+  repeated CatalogueNode      catalogues = 13; // 目录（含题目总分，调用 Exam RPC）
+}
+
+message CourseTeacherInfo {
+  int64  id      = 1;
+  string name    = 2;
+  string icon    = 3;
+  string intro   = 4;
+  string job     = 5;
+  int64  user_id = 6;
+}
+
+message CatalogueNode {
+  int64  id                  = 1;
+  string name                = 2;
+  int32  type                = 3;
+  int64  parent_catalogue_id = 4;
+  int64  course_id           = 5;
+  int32  media_duration      = 6;
+  int32  score               = 7; // 题目总分（Exam RPC）
 }
 
 message CourseBaseReq {

@@ -6,6 +6,7 @@ import (
 	"tjxt/app/course/rpc/internal/model"
 	"tjxt/app/course/rpc/internal/svc"
 	pb "tjxt/rpc/course"
+	pbExam "tjxt/rpc/exam"
 	pbLearning "tjxt/rpc/learning"
 	pbTrade "tjxt/rpc/trade"
 	pbUser "tjxt/rpc/user"
@@ -147,7 +148,7 @@ func (l *CourseServiceServer) GetCourseInfoById(ctx context.Context, in *pb.Cour
 
 	teacher := l.firstTeachers([]int64{c.ID})[c.ID]
 
-	return &pb.CourseFullInfoResp{
+	resp := &pb.CourseFullInfoResp{
 		Id:          c.ID,
 		Name:        c.Name,
 		Type:        int32(c.CourseType),
@@ -159,7 +160,88 @@ func (l *CourseServiceServer) GetCourseInfoById(ctx context.Context, in *pb.Cour
 		Sold:        l.soldCount(ctx, c.ID),
 		Sections:    int32(c.SectionNum),
 		LearnNum:    l.learnNum(ctx, c.ID),
-	}, nil
+	}
+
+	if in.WithTeachers {
+		resp.Teachers = l.teacherInfos(ctx, c.ID)
+	}
+	if in.WithCatalogue {
+		resp.Catalogues = l.catalogueNodes(ctx, c.ID)
+	}
+	return resp, nil
+}
+
+// teacherInfos 查询课程教师信息（优先调用 User RPC）
+func (l *CourseServiceServer) teacherInfos(ctx context.Context, courseId int64) []*pb.CourseTeacherInfo {
+	type ctRow struct {
+		TeacherID int64 `gorm:"column:teacher_id"`
+	}
+	var cts []ctRow
+	l.svcCtx.DB.Table("course_teacher").
+		Select("teacher_id").
+		Where("course_id = ? AND deleted = 0", courseId).
+		Order("c_index ASC").
+		Find(&cts)
+	if len(cts) == 0 {
+		return nil
+	}
+
+	ids := make([]int64, 0, len(cts))
+	for _, ct := range cts {
+		ids = append(ids, ct.TeacherID)
+	}
+
+	result := make([]*pb.CourseTeacherInfo, 0, len(ids))
+	if l.svcCtx.UserRpc != nil {
+		if resp, err := l.svcCtx.UserRpc.QueryTeachersByIds(ctx, &pbUser.UserIdsReq{Ids: ids}); err == nil {
+			for _, t := range resp.Teachers {
+				result = append(result, &pb.CourseTeacherInfo{
+					Id: t.Id, Name: t.Name, Icon: t.Icon, Intro: t.Intro, Job: t.Job, UserId: t.UserId,
+				})
+			}
+			return result
+		}
+	}
+
+	for _, id := range ids {
+		result = append(result, &pb.CourseTeacherInfo{Id: id, UserId: id})
+	}
+	return result
+}
+
+// catalogueNodes 查询课程目录，并通过 Exam RPC 填充题目总分
+func (l *CourseServiceServer) catalogueNodes(ctx context.Context, courseId int64) []*pb.CatalogueNode {
+	var catalogues []model.Catalogue
+	l.svcCtx.DB.Where("course_id = ? AND deleted = 0", courseId).Order("c_index ASC").Find(&catalogues)
+	if len(catalogues) == 0 {
+		return nil
+	}
+
+	ids := make([]int64, 0, len(catalogues))
+	for _, c := range catalogues {
+		ids = append(ids, c.ID)
+	}
+
+	scoreMap := make(map[int64]int32)
+	if l.svcCtx.ExamRpc != nil {
+		if resp, err := l.svcCtx.ExamRpc.QueryQuestionScoresByBizIds(ctx, &pbExam.BizIdsReq{Ids: ids}); err == nil {
+			scoreMap = resp.Scores
+		}
+	}
+
+	result := make([]*pb.CatalogueNode, 0, len(catalogues))
+	for _, c := range catalogues {
+		result = append(result, &pb.CatalogueNode{
+			Id:                c.ID,
+			Name:              c.Name,
+			Type:              int32(c.Type),
+			ParentCatalogueId: c.ParentCatalogueID,
+			CourseId:          c.CourseID,
+			MediaDuration:     int32(c.MediaDuration),
+			Score:             scoreMap[c.ID],
+		})
+	}
+	return result
 }
 
 // BaseInfo 获取课程基本信息
