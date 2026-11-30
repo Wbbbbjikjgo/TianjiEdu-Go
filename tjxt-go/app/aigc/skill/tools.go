@@ -8,7 +8,10 @@ import (
 	"time"
 
 	pbCourse "tjxt/rpc/course"
+	pbLearning "tjxt/rpc/learning"
 	pbSearch "tjxt/rpc/search"
+	pbTrade "tjxt/rpc/trade"
+	pbUser "tjxt/rpc/user"
 
 	"gorm.io/gorm"
 )
@@ -33,21 +36,34 @@ type ToolResult struct {
 
 // ToolRegistry 内部工具注册表
 type ToolRegistry struct {
-	tools     map[string]*InternalTool
-	db        *gorm.DB
-	searchRpc pbSearch.SearchServiceClient
-	courseRpc pbCourse.CourseServiceClient
+	tools       map[string]*InternalTool
+	db          *gorm.DB
+	searchRpc   pbSearch.SearchServiceClient
+	courseRpc   pbCourse.CourseServiceClient
+	tradeRpc    pbTrade.TradeServiceClient
+	userRpc     pbUser.UserServiceClient
+	learningRpc pbLearning.LearningServiceClient
 }
 
 var globalToolRegistry *ToolRegistry
 
 // InitToolRegistry 初始化内部工具注册表
-func InitToolRegistry(db *gorm.DB, searchRpc pbSearch.SearchServiceClient, courseRpc pbCourse.CourseServiceClient) *ToolRegistry {
+func InitToolRegistry(
+	db *gorm.DB,
+	searchRpc pbSearch.SearchServiceClient,
+	courseRpc pbCourse.CourseServiceClient,
+	tradeRpc pbTrade.TradeServiceClient,
+	userRpc pbUser.UserServiceClient,
+	learningRpc pbLearning.LearningServiceClient,
+) *ToolRegistry {
 	globalToolRegistry = &ToolRegistry{
-		tools:     make(map[string]*InternalTool),
-		db:        db,
-		searchRpc: searchRpc,
-		courseRpc: courseRpc,
+		tools:       make(map[string]*InternalTool),
+		db:          db,
+		searchRpc:   searchRpc,
+		courseRpc:   courseRpc,
+		tradeRpc:    tradeRpc,
+		userRpc:     userRpc,
+		learningRpc: learningRpc,
 	}
 	// 注册所有内部工具
 	globalToolRegistry.registerBuiltinTools()
@@ -311,19 +327,40 @@ func execOrderQuery(ctx context.Context, deps *ToolRegistry, params map[string]i
 }
 
 func execUserInfo(ctx context.Context, deps *ToolRegistry, params map[string]interface{}) (*ToolResult, error) {
+	const userId int64 = 1
+
+	// 优先走 User RPC + Trade RPC
+	if deps.userRpc != nil {
+		resp, err := deps.userRpc.QueryUserById(ctx, &pbUser.UserIdReq{Id: userId})
+		if err == nil {
+			purchased := 0
+			if deps.tradeRpc != nil {
+				if tr, err := deps.tradeRpc.CountEnrollCourseOfStudent(ctx, &pbTrade.StudentIdsReq{StudentIds: []int64{userId}}); err == nil {
+					purchased = int(tr.CourseMap[userId])
+				}
+			}
+			data := map[string]interface{}{
+				"id": resp.Id, "username": resp.Username, "phone": resp.CellPhone, "purchasedCount": purchased,
+			}
+			return &ToolResult{Render: "user_info", Label: "用户信息查询完成", Count: 1, Data: data,
+				Summary: fmt.Sprintf("用户=%s, 手机=%s, 已购%d门", resp.Username, resp.CellPhone, purchased)}, nil
+		}
+	}
+
+	// 降级：查库
 	type U struct {
 		ID       int64  `gorm:"column:id"`
 		Username string `gorm:"column:username"`
 		Phone    string `gorm:"column:cell_phone"`
 	}
 	var user U
-	deps.db.WithContext(ctx).Table("tj_user.user").Where("id = 1").First(&user)
+	deps.db.WithContext(ctx).Table("tj_user.user").Where("id = ?", userId).First(&user)
 
 	type C struct {
 		Count int `gorm:"column:cnt"`
 	}
 	var oc C
-	deps.db.WithContext(ctx).Table("tj_trade.`order`").Where("user_id = 1 AND status IN (2,4,5) AND deleted = 0").Select("COUNT(*) as cnt").Scan(&oc)
+	deps.db.WithContext(ctx).Table("tj_trade.`order`").Where("user_id = ? AND status IN (2,4,5) AND deleted = 0", userId).Select("COUNT(*) as cnt").Scan(&oc)
 
 	if user.ID == 0 {
 		return &ToolResult{Render: "empty", Label: "用户查询完成", Count: 0, Data: "未找到用户", Summary: "未找到用户"}, nil
@@ -335,11 +372,27 @@ func execUserInfo(ctx context.Context, deps *ToolRegistry, params map[string]int
 }
 
 func execLearningStats(ctx context.Context, deps *ToolRegistry, params map[string]interface{}) (*ToolResult, error) {
+	const userId int64 = 1
+
+	// 已购课程数优先走 Trade RPC
+	purchasedCount := 0
+	if deps.tradeRpc != nil {
+		if tr, err := deps.tradeRpc.CountEnrollCourseOfStudent(ctx, &pbTrade.StudentIdsReq{StudentIds: []int64{userId}}); err == nil {
+			purchasedCount = int(tr.CourseMap[userId])
+		}
+	} else {
+		type Purchased struct {
+			Count int `gorm:"column:cnt"`
+		}
+		var purchased Purchased
+		deps.db.WithContext(ctx).Table("tj_trade.`order`").Where("user_id = ? AND status IN (2,4,5) AND deleted = 0", userId).Select("COUNT(*) as cnt").Scan(&purchased)
+		purchasedCount = purchased.Count
+	}
+
 	type C struct {
 		Count int `gorm:"column:cnt"`
 	}
-	var purchased, total C
-	deps.db.WithContext(ctx).Table("tj_trade.`order`").Where("user_id = 1 AND status IN (2,4,5) AND deleted = 0").Select("COUNT(*) as cnt").Scan(&purchased)
+	var total C
 	deps.db.WithContext(ctx).Table("course").Where("deleted = 0 AND status = 2").Select("COUNT(*) as cnt").Scan(&total)
 
 	type Cat struct {
@@ -349,9 +402,9 @@ func execLearningStats(ctx context.Context, deps *ToolRegistry, params map[strin
 	var cats []Cat
 	deps.db.WithContext(ctx).Table("course").Where("deleted = 0 AND status = 2").Select("first_category_name as name, COUNT(*) as cnt").Group("first_category_name").Order("cnt DESC").Limit(5).Find(&cats)
 
-	stats := map[string]interface{}{"purchasedCourses": purchased.Count, "totalCourses": total.Count, "categories": cats, "studyDays": 7, "totalHours": 12}
+	stats := map[string]interface{}{"purchasedCourses": purchasedCount, "totalCourses": total.Count, "categories": cats, "studyDays": 7, "totalHours": 12}
 	return &ToolResult{Render: "stats", Label: "学习统计完成", Count: 1, Data: stats,
-		Summary: fmt.Sprintf("已购%d门, 平台共%d门, 学习7天/12小时", purchased.Count, total.Count)}, nil
+		Summary: fmt.Sprintf("已购%d门, 平台共%d门, 学习7天/12小时", purchasedCount, total.Count)}, nil
 }
 
 func execSystemStatus(ctx context.Context, deps *ToolRegistry, params map[string]interface{}) (*ToolResult, error) {

@@ -31,11 +31,20 @@ type Config struct {
 		Type string
 		Pass string
 	}
-	// 依赖的其它模块 RPC（课程搜索：Search 查ID → Course 查详情）
+	// 依赖的其它模块 RPC（对齐 Java aigc 对 CourseClient/TradeClient 的使用，另补 User/Learning）
 	SearchRpc struct {
 		Target string
 	}
 	CourseRpc struct {
+		Target string
+	}
+	TradeRpc struct {
+		Target string
+	}
+	UserRpc struct {
+		Target string
+	}
+	LearningRpc struct {
 		Target string
 	}
 	// MCP外部技能服务器（可选）name -> endpoint

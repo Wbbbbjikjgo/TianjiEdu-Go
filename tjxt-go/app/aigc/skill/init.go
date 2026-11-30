@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 
 	pbCourse "tjxt/rpc/course"
+	pbLearning "tjxt/rpc/learning"
 	pbSearch "tjxt/rpc/search"
+	pbTrade "tjxt/rpc/trade"
+	pbUser "tjxt/rpc/user"
 
 	"github.com/zeromicro/go-zero/core/logx"
 	"gorm.io/gorm"
@@ -16,6 +19,9 @@ func Init(
 	db *gorm.DB,
 	searchRpc pbSearch.SearchServiceClient,
 	courseRpc pbCourse.CourseServiceClient,
+	tradeRpc pbTrade.TradeServiceClient,
+	userRpc pbUser.UserServiceClient,
+	learningRpc pbLearning.LearningServiceClient,
 	mcpConfigs map[string]string,
 	skillDataDir string,
 ) {
@@ -23,7 +29,7 @@ func Init(
 	InitManager(skillDataDir)
 
 	// 2. 初始化内部工具注册表（优先走 RPC，未配置时查库）
-	InitToolRegistry(db, searchRpc, courseRpc)
+	InitToolRegistry(db, searchRpc, courseRpc, tradeRpc, userRpc, learningRpc)
 
 	// 3. 初始化 MCP 注册表（外部工具服务器）
 	registry := InitMCPRegistry()

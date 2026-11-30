@@ -11,7 +11,10 @@ import (
 	"tjxt/app/aigc/skill"
 	aigctool "tjxt/app/aigc/tool"
 	pbCourse "tjxt/rpc/course"
+	pbLearning "tjxt/rpc/learning"
 	pbSearch "tjxt/rpc/search"
+	pbTrade "tjxt/rpc/trade"
+	pbUser "tjxt/rpc/user"
 
 	"github.com/cloudwego/eino-ext/components/model/qwen"
 	"github.com/cloudwego/eino/components/model"
@@ -32,8 +35,11 @@ type ServiceContext struct {
 	RedisMem   *memory.RedisMemory
 	CourseTool tool.InvokableTool
 	// 依赖的其它模块 RPC
-	SearchRpc pbSearch.SearchServiceClient
-	CourseRpc pbCourse.CourseServiceClient
+	SearchRpc   pbSearch.SearchServiceClient
+	CourseRpc   pbCourse.CourseServiceClient
+	TradeRpc    pbTrade.TradeServiceClient
+	UserRpc     pbUser.UserServiceClient
+	LearningRpc pbLearning.LearningServiceClient
 	// 多智能体
 	RouteAgent     *agent.RouteAgent
 	ChatAgent      *agent.ChatAgent
@@ -72,6 +78,30 @@ func NewServiceContext(c config.Config) *ServiceContext {
 			logx.Errorf("连接 Course RPC 失败: %v", err)
 		} else {
 			courseRpc = pbCourse.NewCourseServiceClient(cli.Conn())
+		}
+	}
+	var tradeRpc pbTrade.TradeServiceClient
+	if c.TradeRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.TradeRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Trade RPC 失败: %v", err)
+		} else {
+			tradeRpc = pbTrade.NewTradeServiceClient(cli.Conn())
+		}
+	}
+	var userRpc pbUser.UserServiceClient
+	if c.UserRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.UserRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 User RPC 失败: %v", err)
+		} else {
+			userRpc = pbUser.NewUserServiceClient(cli.Conn())
+		}
+	}
+	var learningRpc pbLearning.LearningServiceClient
+	if c.LearningRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.LearningRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Learning RPC 失败: %v", err)
+		} else {
+			learningRpc = pbLearning.NewLearningServiceClient(cli.Conn())
 		}
 	}
 
@@ -137,7 +167,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 			mcpEndpoints[name] = endpoint
 		}
 	}
-	skill.Init(gormDB, searchRpc, courseRpc, mcpEndpoints, c.SkillDataDir)
+	skill.Init(gormDB, searchRpc, courseRpc, tradeRpc, userRpc, learningRpc, mcpEndpoints, c.SkillDataDir)
 
 	// ===== 初始化 RAG 知识库管线 =====
 	var ragPipeline *rag.Pipeline
@@ -154,6 +184,9 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		CourseTool:     courseTool,
 		SearchRpc:      searchRpc,
 		CourseRpc:      courseRpc,
+		TradeRpc:       tradeRpc,
+		UserRpc:        userRpc,
+		LearningRpc:    learningRpc,
 		RouteAgent:     routeAgent,
 		ChatAgent:      chatAgent,
 		RecommendAgent: recommendAgent,
