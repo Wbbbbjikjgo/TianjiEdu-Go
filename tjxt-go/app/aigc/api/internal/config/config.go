@@ -47,6 +47,21 @@ type Config struct {
 	LearningRpc struct {
 		Target string
 	}
+	ExamRpc struct {
+		Target string
+	}
+	PromotionRpc struct {
+		Target string
+	}
+	RemarkRpc struct {
+		Target string
+	}
+	MessageRpc struct {
+		Target string
+	}
+	AuthRpc struct {
+		Target string
+	}
 	// MCP外部技能服务器（可选）name -> endpoint
 	MCP map[string]string `json:",optional"`
 	// Skill数据目录（.md技能文件存储位置）

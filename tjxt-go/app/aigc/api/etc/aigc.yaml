@@ -43,6 +43,16 @@ UserRpc:
   Target: localhost:9082
 LearningRpc:
   Target: localhost:9088
+ExamRpc:
+  Target: localhost:9091
+PromotionRpc:
+  Target: localhost:9093
+RemarkRpc:
+  Target: localhost:9089
+MessageRpc:
+  Target: localhost:9086
+AuthRpc:
+  Target: localhost:9095
 
 Log:
   Mode: console

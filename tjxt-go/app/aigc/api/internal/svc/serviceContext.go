@@ -2,16 +2,23 @@ package svc
 
 import (
 	"context"
+	"fmt"
 	"time"
 
+	"tjxt/app/aigc/a2a"
 	"tjxt/app/aigc/agent"
 	"tjxt/app/aigc/api/internal/config"
 	"tjxt/app/aigc/memory"
 	"tjxt/app/aigc/rag"
 	"tjxt/app/aigc/skill"
 	aigctool "tjxt/app/aigc/tool"
+	pbAuth "tjxt/rpc/auth"
 	pbCourse "tjxt/rpc/course"
+	pbExam "tjxt/rpc/exam"
 	pbLearning "tjxt/rpc/learning"
+	pbMessage "tjxt/rpc/message"
+	pbPromotion "tjxt/rpc/promotion"
+	pbRemark "tjxt/rpc/remark"
 	pbSearch "tjxt/rpc/search"
 	pbTrade "tjxt/rpc/trade"
 	pbUser "tjxt/rpc/user"
@@ -35,11 +42,18 @@ type ServiceContext struct {
 	RedisMem   *memory.RedisMemory
 	CourseTool tool.InvokableTool
 	// 依赖的其它模块 RPC
-	SearchRpc   pbSearch.SearchServiceClient
-	CourseRpc   pbCourse.CourseServiceClient
-	TradeRpc    pbTrade.TradeServiceClient
-	UserRpc     pbUser.UserServiceClient
-	LearningRpc pbLearning.LearningServiceClient
+	SearchRpc    pbSearch.SearchServiceClient
+	CourseRpc    pbCourse.CourseServiceClient
+	TradeRpc     pbTrade.TradeServiceClient
+	UserRpc      pbUser.UserServiceClient
+	LearningRpc  pbLearning.LearningServiceClient
+	ExamRpc      pbExam.ExamServiceClient
+	PromotionRpc pbPromotion.PromotionServiceClient
+	RemarkRpc    pbRemark.RemarkServiceClient
+	MessageRpc   pbMessage.MessageServiceClient
+	AuthRpc      pbAuth.AuthServiceClient
+	// A2A 多智能体运行时
+	A2A *a2a.Runtime
 	// 多智能体
 	RouteAgent     *agent.RouteAgent
 	ChatAgent      *agent.ChatAgent
@@ -102,6 +116,46 @@ func NewServiceContext(c config.Config) *ServiceContext {
 			logx.Errorf("连接 Learning RPC 失败: %v", err)
 		} else {
 			learningRpc = pbLearning.NewLearningServiceClient(cli.Conn())
+		}
+	}
+	var examRpc pbExam.ExamServiceClient
+	if c.ExamRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.ExamRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Exam RPC 失败: %v", err)
+		} else {
+			examRpc = pbExam.NewExamServiceClient(cli.Conn())
+		}
+	}
+	var promotionRpc pbPromotion.PromotionServiceClient
+	if c.PromotionRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.PromotionRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Promotion RPC 失败: %v", err)
+		} else {
+			promotionRpc = pbPromotion.NewPromotionServiceClient(cli.Conn())
+		}
+	}
+	var remarkRpc pbRemark.RemarkServiceClient
+	if c.RemarkRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.RemarkRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Remark RPC 失败: %v", err)
+		} else {
+			remarkRpc = pbRemark.NewRemarkServiceClient(cli.Conn())
+		}
+	}
+	var messageRpc pbMessage.MessageServiceClient
+	if c.MessageRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.MessageRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Message RPC 失败: %v", err)
+		} else {
+			messageRpc = pbMessage.NewMessageServiceClient(cli.Conn())
+		}
+	}
+	var authRpc pbAuth.AuthServiceClient
+	if c.AuthRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.AuthRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Auth RPC 失败: %v", err)
+		} else {
+			authRpc = pbAuth.NewAuthServiceClient(cli.Conn())
 		}
 	}
 
@@ -175,6 +229,14 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		ragPipeline = initRAGPipeline(c)
 	}
 
+	// ===== 初始化 A2A 多智能体运行时（每个模块一个 Agent） =====
+	a2aClients := &a2a.Clients{
+		Course: courseRpc, Trade: tradeRpc, User: userRpc, Learning: learningRpc,
+		Exam: examRpc, Promotion: promotionRpc, Remark: remarkRpc, Search: searchRpc,
+		Message: messageRpc, Auth: authRpc,
+	}
+	runtime := a2a.BuildRuntime(a2aClients, chatModel, fmt.Sprintf("http://localhost:%d", c.Port))
+
 	return &ServiceContext{
 		Config:         c,
 		MongoDB:        db,
@@ -187,6 +249,12 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		TradeRpc:       tradeRpc,
 		UserRpc:        userRpc,
 		LearningRpc:    learningRpc,
+		ExamRpc:        examRpc,
+		PromotionRpc:   promotionRpc,
+		RemarkRpc:      remarkRpc,
+		MessageRpc:     messageRpc,
+		AuthRpc:        authRpc,
+		A2A:            runtime,
 		RouteAgent:     routeAgent,
 		ChatAgent:      chatAgent,
 		RecommendAgent: recommendAgent,

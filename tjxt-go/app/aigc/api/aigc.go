@@ -7,6 +7,7 @@ import (
 
 	"tjxt/common/middleware"
 
+	"tjxt/app/aigc/a2a"
 	"tjxt/app/aigc/api/internal/config"
 	"tjxt/app/aigc/api/internal/handler"
 	"tjxt/app/aigc/api/internal/svc"
@@ -89,6 +90,42 @@ func main() {
 			Method:  http.MethodPost,
 			Path:    "/mcp/add",
 			Handler: chatHandler.AddMCP,
+		},
+		// ===== A2A 多智能体（对齐 SmartVoyage 架构） =====
+		{
+			Method:  http.MethodPost,
+			Path:    "/a2a/chat",
+			Handler: a2a.Chat(ctx.A2A),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/a2a/agents",
+			Handler: a2a.ListAgents(ctx.A2A),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/a2a/agents/:name/card",
+			Handler: a2a.AgentCardHandler(ctx.A2A),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/a2a/agents/:name/tools",
+			Handler: a2a.ToolsHandler(ctx.A2A),
+		},
+		{
+			Method:  http.MethodPost,
+			Path:    "/a2a/agents/:name/invoke",
+			Handler: a2a.InvokeAgent(ctx.A2A),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/a2a/.well-known/agent-card.json",
+			Handler: a2a.WellKnown(ctx.A2A),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/a2a/session/:id",
+			Handler: a2a.SessionHandler(ctx.A2A),
 		},
 	})
 
