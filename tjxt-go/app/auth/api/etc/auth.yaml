@@ -6,6 +6,10 @@ Auth:
   AccessSecret: tjxt-go-jwt-secret-2024
   AccessExpire: 86400
 
+# JWT（RS256）私钥文件；不存在会自动生成，公钥通过 /jwks 暴露
+Jwt:
+  KeyFile: keys/auth_rsa.pem
+
 MySQL:
   DataSource: root:12345678@tcp(localhost:3306)/tj_auth?charset=utf8mb4&parseTime=True&loc=Asia%2FShanghai
 

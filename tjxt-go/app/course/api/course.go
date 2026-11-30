@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"tjxt/common/middleware"
+
 	"tjxt/app/course/api/internal/config"
 	"tjxt/app/course/api/internal/handler"
 	"tjxt/app/course/api/internal/svc"
@@ -24,6 +26,7 @@ func main() {
 	conf.MustLoad(*configFile, &c)
 
 	server := rest.MustNewServer(c.RestConf)
+	server.Use(middleware.UserInfo)
 	defer server.Stop()
 
 	ctx := svc.NewServiceContext(c)

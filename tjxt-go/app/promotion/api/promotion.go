@@ -1,15 +1,20 @@
-﻿package main
+package main
 
 import (
 	"flag"
 	"fmt"
 	"net/http"
 
+	"tjxt/common/middleware"
+
+	"tjxt/app/promotion/api/internal/handler"
 	"tjxt/common/core/response"
 	"tjxt/pkg/nacos"
 
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/rest"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
 )
 
 type Config struct {
@@ -32,18 +37,40 @@ func main() {
 	var c Config
 	conf.MustLoad(*configFile, &c)
 
+	db, err := gorm.Open(mysql.Open(c.MySQL.DataSource), &gorm.Config{})
+	if err != nil {
+		panic("MySQL连接失败: " + err.Error())
+	}
+
 	server := rest.MustNewServer(c.RestConf)
+	server.Use(middleware.UserInfo)
 	defer server.Stop()
 
-	server.AddRoute(rest.Route{
-		Method:  http.MethodGet,
-		Path:    "/health",
-		Handler: func(w http.ResponseWriter, r *http.Request) { response.Ok(w, r) },
+	server.AddRoutes([]rest.Route{
+		{Method: http.MethodGet, Path: "/health", Handler: func(w http.ResponseWriter, r *http.Request) { response.Ok(w, r) }},
+		// ===== 优惠券管理 =====
+		{Method: http.MethodPost, Path: "/coupons", Handler: handler.CreateCoupon(db)},
+		{Method: http.MethodGet, Path: "/coupons/page", Handler: handler.CouponPage(db)},
+		{Method: http.MethodGet, Path: "/coupons/list", Handler: handler.ListCoupons(db)},
+		{Method: http.MethodGet, Path: "/coupons/:id", Handler: handler.CouponDetail(db)},
+		{Method: http.MethodPut, Path: "/coupons/:id/issue", Handler: handler.IssueCoupon(db)},
+		{Method: http.MethodPut, Path: "/coupons/:id/pause", Handler: handler.PauseCoupon(db)},
+		{Method: http.MethodDelete, Path: "/coupons/:id", Handler: handler.DeleteCoupon(db)},
+		// ===== 用户优惠券 =====
+		{Method: http.MethodPost, Path: "/user-coupons/:couponId/receive", Handler: handler.ReceiveCoupon(db)},
+		{Method: http.MethodPost, Path: "/user-coupons/:code/exchange", Handler: handler.ExchangeCoupon(db)},
+		{Method: http.MethodGet, Path: "/user-coupons/page", Handler: handler.UserCouponPage(db)},
+		{Method: http.MethodPost, Path: "/user-coupons/available", Handler: handler.AvailableCoupons(db)},
+		{Method: http.MethodPost, Path: "/user-coupons/discount", Handler: handler.DiscountCoupon(db)},
+		{Method: http.MethodPut, Path: "/user-coupons/use", Handler: handler.UseCoupon(db)},
+		{Method: http.MethodPut, Path: "/user-coupons/refund", Handler: handler.RefundCoupon(db)},
+		{Method: http.MethodGet, Path: "/user-coupons/rules", Handler: handler.CouponRules(db)},
+		// ===== 兑换码 =====
+		{Method: http.MethodGet, Path: "/codes/page", Handler: handler.ExchangeCodePage(db)},
 	})
 
 	fmt.Printf("promotion API服务启动在端口 %d\n", c.Port)
 
-	// 注册到 Nacos
 	nc, err := nacos.NewNamingClient(c.Nacos)
 	if err != nil {
 		fmt.Printf("创建 Nacos 客户端失败: %v\n", err)

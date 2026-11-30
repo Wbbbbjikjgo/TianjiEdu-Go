@@ -6,6 +6,7 @@ import (
 	"tjxt/app/trade/rpc/internal/model"
 	"tjxt/app/trade/rpc/internal/svc"
 	pbCourse "tjxt/rpc/course"
+	pbPromotion "tjxt/rpc/promotion"
 	pb "tjxt/rpc/trade"
 
 	"google.golang.org/grpc/codes"
@@ -110,10 +111,37 @@ func (l *TradeServiceServer) PrePlaceOrder(ctx context.Context, in *pb.CourseIds
 			CoverUrl: c.CoverUrl,
 		})
 	}
+	discount := l.calcDiscount(ctx, courses)
+	actual := total - discount
+	if actual < 0 {
+		actual = 0
+	}
 	resp.TotalPrice = total
-	resp.DiscountPrice = 0
-	resp.ActualPrice = total
+	resp.DiscountPrice = discount
+	resp.ActualPrice = actual
 	return resp, nil
+}
+
+// calcDiscount 通过 Promotion RPC 计算最优优惠（对齐 Java 交易调用优惠服务）
+func (l *TradeServiceServer) calcDiscount(ctx context.Context, courses []courseInfo) int32 {
+	if l.svcCtx.PromotionRpc == nil || len(courses) == 0 {
+		return 0
+	}
+	items := make([]*pbPromotion.OrderCourseItem, 0, len(courses))
+	for _, c := range courses {
+		items = append(items, &pbPromotion.OrderCourseItem{CourseId: c.ID, Price: c.Price})
+	}
+	resp, err := l.svcCtx.PromotionRpc.FindDiscountSolution(ctx, &pbPromotion.OrderCoursesReq{Courses: items})
+	if err != nil {
+		return 0
+	}
+	var max int32
+	for _, d := range resp.Items {
+		if d.DiscountAmount > max {
+			max = d.DiscountAmount
+		}
+	}
+	return max
 }
 
 // AddCourse2Cart 添加课程到购物车

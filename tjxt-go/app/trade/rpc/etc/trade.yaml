@@ -13,6 +13,8 @@ Redis:
 # 依赖的其它模块 RPC
 CourseRpc:
   Target: localhost:9083
+PromotionRpc:
+  Target: localhost:9093
 
 Nacos:
   Host: localhost

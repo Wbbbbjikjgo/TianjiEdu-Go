@@ -19,6 +19,21 @@ Nacos:
   CacheDir: /tmp/nacos/cache
   LogLevel: info
 
+# 网关鉴权（对齐 Java：从 auth-api 拉取 /jwks 校验 RS256 token）
+Auth:
+  AuthService: auth-api
+  ExcludePaths:
+    - POST:/auth/login
+    - POST:/auth/accounts/login
+    - GET:/auth/accounts/refresh
+    - GET:/auth/jwks
+    - GET:/search/courses/portal
+    - GET:/search/courses/name
+    - GET:/search/recommend/**
+    - GET:/aigc/hot-questions
+    - GET:/course/courses/page
+    - GET:/course/courses/baseInfo/**
+
 # 服务名 -> 路由前缀映射（从 Nacos 动态发现实例）
 Services:
   auth-api: /auth

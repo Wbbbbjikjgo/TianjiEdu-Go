@@ -1,7 +1,10 @@
 package svc
 
 import (
+	"crypto/rsa"
+
 	"tjxt/app/auth/api/internal/config"
+	"tjxt/pkg/jwtauth"
 	pbUser "tjxt/rpc/user"
 
 	"github.com/zeromicro/go-zero/core/logx"
@@ -11,10 +14,12 @@ import (
 )
 
 type ServiceContext struct {
-	Config  config.Config
-	DB      *gorm.DB // tj_auth 数据库
-	UserDB  *gorm.DB // tj_user 数据库（User RPC 未配置时的降级通道）
-	UserRpc pbUser.UserServiceClient
+	Config     config.Config
+	DB         *gorm.DB // tj_auth 数据库
+	UserDB     *gorm.DB // tj_user 数据库（User RPC 未配置时的降级通道）
+	UserRpc    pbUser.UserServiceClient
+	PrivateKey *rsa.PrivateKey
+	PublicKey  *rsa.PublicKey
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
@@ -23,9 +28,20 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		panic("MySQL连接失败: " + err.Error())
 	}
 
+	keyFile := c.Jwt.KeyFile
+	if keyFile == "" {
+		keyFile = "keys/auth_rsa.pem"
+	}
+	privateKey, err := jwtauth.LoadOrCreateKeyPair(keyFile)
+	if err != nil {
+		panic("加载JWT密钥失败: " + err.Error())
+	}
+
 	ctx := &ServiceContext{
-		Config: c,
-		DB:     db,
+		Config:     c,
+		DB:         db,
+		PrivateKey: privateKey,
+		PublicKey:  &privateKey.PublicKey,
 	}
 
 	// tj_user 仅用于 User RPC 未配置时的降级；正常走 user-rpc

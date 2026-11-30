@@ -16,4 +16,8 @@ type Config struct {
 	CourseRpc struct {
 		Target string
 	}
+	// 优惠计算通过 Promotion RPC 获取（对齐 Java TradeClient/PromotionClient）
+	PromotionRpc struct {
+		Target string
+	}
 }

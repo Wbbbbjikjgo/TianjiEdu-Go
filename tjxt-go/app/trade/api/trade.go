@@ -1,9 +1,11 @@
-﻿package main
+package main
 
 import (
 	"flag"
 	"fmt"
 	"net/http"
+
+	"tjxt/common/middleware"
 
 	"tjxt/app/trade/api/internal/config"
 	"tjxt/app/trade/api/internal/handler"
@@ -24,6 +26,7 @@ func main() {
 	conf.MustLoad(*configFile, &c)
 
 	server := rest.MustNewServer(c.RestConf)
+	server.Use(middleware.UserInfo)
 	defer server.Stop()
 
 	ctx := svc.NewServiceContext(c)

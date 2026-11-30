@@ -1,15 +1,20 @@
-﻿package main
+package main
 
 import (
 	"flag"
 	"fmt"
 	"net/http"
 
+	"tjxt/common/middleware"
+
+	"tjxt/app/remark/api/internal/handler"
 	"tjxt/common/core/response"
 	"tjxt/pkg/nacos"
 
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/rest"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
 )
 
 type Config struct {
@@ -32,18 +37,25 @@ func main() {
 	var c Config
 	conf.MustLoad(*configFile, &c)
 
+	db, err := gorm.Open(mysql.Open(c.MySQL.DataSource), &gorm.Config{})
+	if err != nil {
+		panic("MySQL连接失败: " + err.Error())
+	}
+
 	server := rest.MustNewServer(c.RestConf)
+	server.Use(middleware.UserInfo)
 	defer server.Stop()
 
-	server.AddRoute(rest.Route{
-		Method:  http.MethodGet,
-		Path:    "/health",
-		Handler: func(w http.ResponseWriter, r *http.Request) { response.Ok(w, r) },
+	server.AddRoutes([]rest.Route{
+		{Method: http.MethodGet, Path: "/health", Handler: func(w http.ResponseWriter, r *http.Request) { response.Ok(w, r) }},
+		// ===== 点赞 =====
+		{Method: http.MethodPost, Path: "/likes", Handler: handler.LikeBiz(db)},
+		{Method: http.MethodDelete, Path: "/likes", Handler: handler.CancelLike(db)},
+		{Method: http.MethodGet, Path: "/likes/list", Handler: handler.IsBizLiked(db)},
 	})
 
 	fmt.Printf("remark API服务启动在端口 %d\n", c.Port)
 
-	// 注册到 Nacos
 	nc, err := nacos.NewNamingClient(c.Nacos)
 	if err != nil {
 		fmt.Printf("创建 Nacos 客户端失败: %v\n", err)

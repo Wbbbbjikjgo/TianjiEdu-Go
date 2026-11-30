@@ -13,6 +13,10 @@ type Config struct {
 		AccessSecret string
 		AccessExpire int64
 	}
+	// JWT 密钥文件（RS256），与 Java 原项目一致：auth 生成密钥并通过 /jwks 暴露公钥
+	Jwt struct {
+		KeyFile string `json:",optional"`
+	}
 	MySQL struct {
 		DataSource string
 	}

@@ -1,9 +1,9 @@
-﻿package svc
+package svc
 
 import (
-	"tjxt/app/data/api/internal/config"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"tjxt/app/data/api/internal/config"
 )
 
 type ServiceContext struct {
