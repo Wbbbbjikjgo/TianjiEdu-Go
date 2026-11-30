@@ -15,4 +15,8 @@ type Config struct {
 		Host string
 		Type string
 	}
+	// 课程题目业务保存/查询通过 Exam RPC
+	ExamRpc struct {
+		Target string
+	}
 }

@@ -4,9 +4,10 @@ import (
 	"net/http"
 	"strconv"
 
-	"tjxt/app/course/api/internal/svc"
 	"tjxt/app/course/api/internal/model"
+	"tjxt/app/course/api/internal/svc"
 	"tjxt/common/core/response"
+	pbExam "tjxt/rpc/exam"
 
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/pathvar"
@@ -149,8 +150,12 @@ func CoursePage(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 		pageSize, _ := strconv.Atoi(r.URL.Query().Get("pageSize"))
 		keyword := r.URL.Query().Get("keyword")
-		if page < 1 { page = 1 }
-		if pageSize < 1 { pageSize = 10 }
+		if page < 1 {
+			page = 1
+		}
+		if pageSize < 1 {
+			pageSize = 10
+		}
 
 		var total int64
 		var courses []model.Course
@@ -316,6 +321,87 @@ func BatchQueryCatalogue(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		var catalogues []model.Catalogue
 		svcCtx.DB.Where("id IN (?)", idsStr).Find(&catalogues)
 		response.OkWithData(w, r, catalogues)
+	}
+}
+
+// ========== 课程题目业务（对齐 Java：保存/查询小节题目并调用 ExamClient） ==========
+
+// CourseSubject 课程题目关系表
+type CourseSubject struct {
+	ID        int64 `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
+	CourseID  int64 `gorm:"column:course_id" json:"courseId"`
+	SubjectID int64 `gorm:"column:subject_id" json:"subjectId"`
+}
+
+func (CourseSubject) TableName() string { return "course_subject" }
+
+// SaveCourseSubjects 保存课程题目并同步到 Exam 的题目业务关联
+func SaveCourseSubjects(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		courseId, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		if courseId == 0 {
+			response.Fail(w, r, "无效的课程ID")
+			return
+		}
+		var req struct {
+			SubjectIds []int64 `json:"subjectIds"`
+		}
+		if err := httpx.Parse(r, &req); err != nil {
+			response.Fail(w, r, "参数错误")
+			return
+		}
+
+		if err := svcCtx.DB.Where("course_id = ?", courseId).Delete(&CourseSubject{}).Error; err != nil {
+			response.Fail(w, r, "保存失败")
+			return
+		}
+		for _, sid := range req.SubjectIds {
+			svcCtx.DB.Create(&CourseSubject{CourseID: courseId, SubjectID: sid})
+		}
+
+		// 同步到 Exam：question_biz(biz_id=courseId, question_id=subjectId)
+		if svcCtx.ExamRpc != nil && len(req.SubjectIds) > 0 {
+			items := make([]*pbExam.QuestionBizItem, 0, len(req.SubjectIds))
+			for _, sid := range req.SubjectIds {
+				items = append(items, &pbExam.QuestionBizItem{BizId: courseId, QuestionId: sid})
+			}
+			_, _ = svcCtx.ExamRpc.SaveQuestionBizInfoBatch(r.Context(), &pbExam.QuestionBizBatchReq{Items: items})
+		}
+
+		response.Ok(w, r)
+	}
+}
+
+// GetCourseSubjects 查询课程题目（通过 Exam RPC 取题目名称）
+func GetCourseSubjects(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		courseId, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		var subjects []CourseSubject
+		svcCtx.DB.Where("course_id = ?", courseId).Find(&subjects)
+
+		ids := make([]int64, 0, len(subjects))
+		for _, s := range subjects {
+			ids = append(ids, s.SubjectID)
+		}
+
+		nameMap := make(map[int64]string)
+		if svcCtx.ExamRpc != nil && len(ids) > 0 {
+			if resp, err := svcCtx.ExamRpc.QueryQuestionByIds(r.Context(), &pbExam.QuestionIdsReq{Ids: ids}); err == nil {
+				for _, q := range resp.Items {
+					nameMap[q.Id] = q.Name
+				}
+			}
+		}
+
+		type item struct {
+			SubjectID int64  `json:"subjectId"`
+			Name      string `json:"name"`
+		}
+		items := make([]item, 0, len(subjects))
+		for _, s := range subjects {
+			items = append(items, item{SubjectID: s.SubjectID, Name: nameMap[s.SubjectID]})
+		}
+		response.OkWithData(w, r, items)
 	}
 }
 
