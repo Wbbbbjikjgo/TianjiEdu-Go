@@ -42,16 +42,18 @@ type Clients struct {
 
 // Runtime aigc 多智能体运行时
 type Runtime struct {
-	Registry  *Registry
-	Router    *Router
-	Context   *ContextManager
-	Intent    *IntentRecognizer
-	Planner   *Planner
-	Audit     *Audit
-	Guard     *Guard
-	Memory    *LongTermMemory
-	ChatModel model.ToolCallingChatModel
-	BaseURL   string
+	Registry    *Registry
+	Router      *Router
+	Context     *ContextManager
+	Intent      *IntentRecognizer
+	Planner     *Planner
+	Audit       *Audit
+	Guard       *Guard
+	Memory      *LongTermMemory
+	Idempotency *IdempotencyStore
+	Preferences *PreferenceMemory
+	ChatModel   model.ToolCallingChatModel
+	BaseURL     string
 	// Persist 可选：将对话持久化（如写入 MongoDB）
 	Persist func(convId, question, answer string)
 }
@@ -83,16 +85,18 @@ func BuildRuntime(c *Clients, chatModel model.ToolCallingChatModel, baseURL stri
 	}
 
 	return &Runtime{
-		Registry:  registry,
-		Router:    NewRouter(registry, intent, slots, ctxmgr, audit, guard),
-		Context:   ctxmgr,
-		Intent:    intent,
-		Planner:   NewPlanner(chatModel, registry, audit),
-		Audit:     audit,
-		Guard:     guard,
-		Memory:    memory,
-		ChatModel: chatModel,
-		BaseURL:   baseURL,
+		Registry:    registry,
+		Router:      NewRouter(registry, intent, slots, ctxmgr, audit, guard),
+		Context:     ctxmgr,
+		Intent:      intent,
+		Planner:     NewPlanner(chatModel, registry, audit),
+		Audit:       audit,
+		Guard:       guard,
+		Memory:      memory,
+		Idempotency: NewIdempotencyStore(10 * time.Minute),
+		Preferences: NewPreferenceMemory(rdb),
+		ChatModel:   chatModel,
+		BaseURL:     baseURL,
 	}
 }
 
@@ -243,6 +247,7 @@ func buildTradeAgent(c *Clients, reg *Registry, url string) {
 		Tags:        []string{"trade", "order", "pay"},
 		Required:    []string{"courseId"},
 		Sensitive:   true,
+		Risk:        "danger",
 		Parameters:  map[string]any{"courseId": map[string]any{"type": "integer", "description": "课程ID"}},
 	}, func(ctx context.Context, p map[string]any) (any, error) {
 		if c.Trade == nil {
@@ -466,6 +471,7 @@ func buildMessageAgent(c *Clients, reg *Registry, url string) {
 		Tags:        []string{"message", "sms"},
 		Required:    []string{"phone", "templateCode"},
 		Sensitive:   true,
+		Risk:        "write",
 		Parameters: map[string]any{
 			"phone":         map[string]any{"type": "string", "description": "手机号"},
 			"templateCode":  map[string]any{"type": "string", "description": "短信模板编码"},

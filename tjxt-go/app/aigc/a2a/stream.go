@@ -73,6 +73,9 @@ func StreamChat(rt *Runtime) http.HandlerFunc {
 		userID := ctxdata.GetUserId(ctx)
 		rt.Context.AddMessage(convId, "user", req.Question)
 		confirm := req.Confirm || IsConfirm(req.Question)
+		if rt.Preferences != nil {
+			rt.Preferences.Update(userID, req.Question)
+		}
 
 		if rt.Guard != nil {
 			if ok, reason := CheckInput(req.Question); !ok {
@@ -109,6 +112,10 @@ func StreamChat(rt *Runtime) http.HandlerFunc {
 			"step":    "dispatch",
 			"content": fmt.Sprintf("主Agent: 意图=%s → %s，调用工具 %s", res.Intent, res.Agent, res.Skill),
 		})
+
+		if res.Interrupt != nil {
+			send("interrupt", res.Interrupt)
+		}
 
 		if len(res.Missing) > 0 || res.NeedConfirm {
 			send("content", res.Message)
@@ -213,6 +220,11 @@ func (rt *Runtime) streamAnswer(ctx context.Context, convId, system string, send
 	if rt.Memory != nil {
 		if mem := rt.Memory.Recall(ctx, convId); mem != "" {
 			system += "\n【长期记忆】\n" + mem
+		}
+	}
+	if rt.Preferences != nil {
+		if pref := rt.Preferences.Recall(ctxdata.GetUserId(ctx)); pref != "" {
+			system += "\n【用户偏好】" + pref
 		}
 	}
 	msgs := []*schema.Message{schema.SystemMessage(system)}

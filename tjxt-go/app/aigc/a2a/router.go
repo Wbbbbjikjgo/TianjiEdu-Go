@@ -22,6 +22,7 @@ type RouteResult struct {
 	Message     string         `json:"message,omitempty"`
 	NeedConfirm bool           `json:"needConfirm,omitempty"`
 	Sensitive   bool           `json:"sensitive,omitempty"`
+	Interrupt   *Interrupt     `json:"interrupt,omitempty"`
 	Data        any            `json:"data,omitempty"`
 }
 
@@ -160,6 +161,11 @@ func (r *Router) invoke(ctx context.Context, sess *Session, intent, agentName, s
 		NeedConfirm: res.NeedConfirm,
 		Sensitive:   res.Sensitive,
 		Data:        res.Data,
+	}
+	if len(res.MissingSlots) > 0 {
+		rr.Interrupt = buildSupplementInterrupt(agentName, skill, spec, res.MissingSlots)
+	} else if res.NeedConfirm {
+		rr.Interrupt = buildApprovalInterrupt(agentName, skill, spec)
 	}
 
 	if len(res.MissingSlots) > 0 || res.NeedConfirm {

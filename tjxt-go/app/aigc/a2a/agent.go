@@ -69,6 +69,9 @@ func (a *BaseAgent) HandleTask(ctx context.Context, task Task) TaskResult {
 	if !ok {
 		return TaskResult{Success: false, Error: "skill handler not found: " + task.Skill}
 	}
+	if spec.Denied {
+		return TaskResult{Success: false, Error: "[权限拒绝] 工具 " + spec.Name + " 被策略禁止调用"}
+	}
 
 	if missing := missingParams(spec, task.Parameters); len(missing) > 0 {
 		return TaskResult{
@@ -78,7 +81,8 @@ func (a *BaseAgent) HandleTask(ctx context.Context, task Task) TaskResult {
 		}
 	}
 
-	if spec.Sensitive && !task.Confirm {
+	requiresConfirm := spec.Sensitive || spec.Risk == "write" || spec.Risk == "danger"
+	if requiresConfirm && !task.Confirm {
 		return TaskResult{
 			Success:     false,
 			NeedConfirm: true,

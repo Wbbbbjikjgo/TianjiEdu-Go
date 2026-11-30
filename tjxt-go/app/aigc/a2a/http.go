@@ -123,6 +123,9 @@ func Chat(rt *Runtime) http.HandlerFunc {
 			}
 		}
 		userID := ctxdata.GetUserId(r.Context())
+		if rt.Preferences != nil {
+			rt.Preferences.Update(userID, req.Question)
+		}
 
 		rt.Context.AddMessage(convId, "user", req.Question)
 
@@ -153,6 +156,7 @@ func Chat(rt *Runtime) http.HandlerFunc {
 			"data":           res.Data,
 			"missingSlots":   res.Missing,
 			"needConfirm":    res.NeedConfirm,
+			"interrupt":      res.Interrupt,
 		})
 	}
 }
@@ -165,6 +169,11 @@ func (rt *Runtime) generalAnswer(ctx context.Context, convId, question string) s
 	if rt.Memory != nil {
 		if mem := rt.Memory.Recall(ctx, convId); mem != "" {
 			system += "\n【长期记忆】\n" + mem
+		}
+	}
+	if rt.Preferences != nil {
+		if pref := rt.Preferences.Recall(ctxdata.GetUserId(ctx)); pref != "" {
+			system += "\n【用户偏好】" + pref
 		}
 	}
 	msgs := []*schema.Message{schema.SystemMessage(system)}
