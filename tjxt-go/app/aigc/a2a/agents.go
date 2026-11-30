@@ -83,6 +83,8 @@ func BuildRuntime(c *Clients, chatModel model.ToolCallingChatModel, baseURL stri
 	if c.Knowledge != nil {
 		buildKnowledgeAgent(c, registry, url("knowledge"))
 	}
+	buildSkillAgent(registry, url("skill"))
+	buildChartAgent(registry, url("chart"))
 
 	return &Runtime{
 		Registry:    registry,

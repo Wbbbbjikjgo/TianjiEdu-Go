@@ -228,6 +228,15 @@ func (m *Manager) Install(name, content, source string) (*Skill, error) {
 	return skill, nil
 }
 
+// Reload 重新从磁盘加载技能（技能同步）
+func (m *Manager) Reload() int {
+	m.mu.Lock()
+	m.skills = make(map[string]*Skill)
+	m.mu.Unlock()
+	m.loadFromDisk()
+	return len(m.List())
+}
+
 // List 列出所有已安装技能
 func (m *Manager) List() []*Skill {
 	m.mu.RLock()

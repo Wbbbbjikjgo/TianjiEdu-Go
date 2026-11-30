@@ -3,6 +3,8 @@ package a2a
 import (
 	"context"
 	"testing"
+
+	a2askill "tjxt/app/aigc/skill"
 )
 
 func TestSlotFiller(t *testing.T) {
@@ -132,5 +134,30 @@ func TestKnowledgeIntent(t *testing.T) {
 	}
 	if got := r.Recognize(context.Background(), "我要买课程123").Intent; got == "knowledge_query" {
 		t.Errorf("order_create should not be overridden to knowledge_query")
+	}
+}
+
+func TestChartAgent(t *testing.T) {
+	reg := NewRegistry()
+	buildChartAgent(reg, "http://x")
+	res := reg.Invoke(context.Background(), "chart", Task{Skill: "generate_chart", Parameters: map[string]any{
+		"chart_type": "bar", "title": "销量", "labels": []any{"A", "B"}, "values": []any{1.0, 2.0},
+	}})
+	if !res.Success {
+		t.Fatalf("chart failed: %+v", res)
+	}
+	data, _ := res.Data.(map[string]any)
+	if data["imageUrl"] == "" || data["echarts"] == nil {
+		t.Fatalf("unexpected chart result: %#v", res.Data)
+	}
+}
+
+func TestSkillAgentSync(t *testing.T) {
+	a2askill.InitManager(t.TempDir())
+	reg := NewRegistry()
+	buildSkillAgent(reg, "http://x")
+	res := reg.Invoke(context.Background(), "skill", Task{Skill: "sync_skills", Parameters: map[string]any{}})
+	if !res.Success {
+		t.Fatalf("skill sync failed: %+v", res)
 	}
 }
