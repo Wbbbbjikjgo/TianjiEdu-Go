@@ -15,6 +15,8 @@ TradeRpc:
   Target: localhost:9087
 UserRpc:
   Target: localhost:9082
+LearningRpc:
+  Target: localhost:9088
 
 Nacos:
   Host: localhost

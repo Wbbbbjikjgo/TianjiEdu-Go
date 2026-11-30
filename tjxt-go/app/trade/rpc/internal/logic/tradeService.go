@@ -2,6 +2,7 @@ package logic
 
 import (
 	"context"
+	"time"
 
 	"tjxt/app/trade/rpc/internal/model"
 	"tjxt/app/trade/rpc/internal/svc"
@@ -228,4 +229,130 @@ func (l *TradeServiceServer) loadCourses(ctx context.Context, ids []int64) []cou
 		})
 	}
 	return result
+}
+
+// QueryOrderList 查询用户订单列表
+func (l *TradeServiceServer) QueryOrderList(ctx context.Context, in *pb.OrderPageReq) (*pb.OrderListResp, error) {
+	page := int(in.Page)
+	if page < 1 {
+		page = 1
+	}
+	size := int(in.PageSize)
+	if size < 1 {
+		size = 10
+	}
+
+	query := l.svcCtx.DB.Model(&model.Order{}).Where("deleted = 0")
+	if in.UserId > 0 {
+		query = query.Where("user_id = ?", in.UserId)
+	}
+	if in.Status > 0 {
+		query = query.Where("status = ?", in.Status)
+	}
+
+	var total int64
+	query.Count(&total)
+	var orders []model.Order
+	query.Order("create_time DESC").Offset((page - 1) * size).Limit(size).Find(&orders)
+
+	items := make([]*pb.OrderInfo, 0, len(orders))
+	for _, o := range orders {
+		items = append(items, &pb.OrderInfo{
+			Id:          o.ID,
+			UserId:      o.UserID,
+			Status:      int32(o.Status),
+			TotalAmount: int32(o.TotalAmount),
+			RealAmount:  int32(o.RealAmount),
+			Message:     o.Message,
+			CreateTime:  o.CreateTime.UnixMilli(),
+		})
+	}
+	return &pb.OrderListResp{Items: items, Total: total}, nil
+}
+
+// GetOrderDetail 查询订单详情
+func (l *TradeServiceServer) GetOrderDetail(ctx context.Context, in *pb.OrderIdReq) (*pb.OrderDetailResp, error) {
+	var order model.Order
+	if err := l.svcCtx.DB.Where("id = ? AND deleted = 0", in.Id).First(&order).Error; err != nil {
+		return nil, status.Error(codes.NotFound, "订单不存在")
+	}
+
+	var details []model.OrderDetail
+	l.svcCtx.DB.Where("order_id = ?", in.Id).Find(&details)
+
+	ditems := make([]*pb.OrderDetailInfo, 0, len(details))
+	for _, d := range details {
+		ditems = append(ditems, &pb.OrderDetailInfo{
+			Id:       d.ID,
+			OrderId:  d.OrderID,
+			CourseId: d.CourseID,
+			Name:     d.Name,
+			CoverUrl: d.CoverUrl,
+			Price:    int32(d.Price),
+			Status:   int32(d.Status),
+		})
+	}
+
+	return &pb.OrderDetailResp{
+		Order: &pb.OrderInfo{
+			Id:          order.ID,
+			UserId:      order.UserID,
+			Status:      int32(order.Status),
+			TotalAmount: int32(order.TotalAmount),
+			RealAmount:  int32(order.RealAmount),
+			Message:     order.Message,
+			CreateTime:  order.CreateTime.UnixMilli(),
+		},
+		Details: ditems,
+	}, nil
+}
+
+// PlaceOrder 创建订单（AI助手购买）
+func (l *TradeServiceServer) PlaceOrder(ctx context.Context, in *pb.PlaceOrderReq) (*pb.PlaceOrderResp, error) {
+	courses := l.loadCourses(ctx, []int64{in.CourseId})
+	if len(courses) == 0 {
+		return nil, status.Error(codes.NotFound, "课程不存在")
+	}
+	c := courses[0]
+
+	userId := in.UserId
+	if userId == 0 {
+		userId = 1
+	}
+
+	now := time.Now()
+	orderId := now.UnixNano() / 1e6
+	order := model.Order{
+		ID:          orderId,
+		UserID:      userId,
+		Status:      1,
+		TotalAmount: int(c.Price),
+		RealAmount:  int(c.Price),
+		CreateTime:  now,
+	}
+	if err := l.svcCtx.DB.Create(&order).Error; err != nil {
+		return nil, status.Error(codes.Internal, "创建订单失败: "+err.Error())
+	}
+
+	detail := model.OrderDetail{
+		ID:       orderId + 1,
+		OrderID:  orderId,
+		UserID:   userId,
+		CourseID: c.ID,
+		Price:    int(c.Price),
+		Name:     c.Name,
+		CoverUrl: c.CoverUrl,
+		Status:   1,
+	}
+	if err := l.svcCtx.DB.Create(&detail).Error; err != nil {
+		return nil, status.Error(codes.Internal, "创建订单明细失败: "+err.Error())
+	}
+
+	return &pb.PlaceOrderResp{
+		OrderId:    orderId,
+		CourseId:   c.ID,
+		CourseName: c.Name,
+		Price:      c.Price,
+		Status:     1,
+	}, nil
 }

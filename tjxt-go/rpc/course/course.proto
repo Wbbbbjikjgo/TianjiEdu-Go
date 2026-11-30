@@ -121,6 +121,7 @@ message CourseFullInfoResp {
   string teacher_name = 8;
   int32  sold         = 9;
   int32  sections     = 10;
+  int32  learn_num    = 11; // 学习人数（调用 Learning RPC）
 }
 
 message CourseBaseReq {
@@ -137,6 +138,7 @@ message CourseBaseInfoResp {
   string intro     = 6;
   int32  sold      = 7;
   int32  sections  = 8;
+  int32  learn_num = 9; // 学习人数（调用 Learning RPC）
 }
 
 message SubjectIdsReq {

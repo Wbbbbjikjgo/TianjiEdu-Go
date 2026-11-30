@@ -13,7 +13,9 @@ import (
 	"tjxt/app/aigc/api/internal/svc"
 	"tjxt/app/aigc/model"
 	"tjxt/app/aigc/skill"
+	"tjxt/common/core/ctxdata"
 	"tjxt/common/core/response"
+	pbTrade "tjxt/rpc/trade"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/google/uuid"
@@ -142,7 +144,9 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		}
 		var fullAnswer string
 		for chunk := range streamCh {
-			if r.Context().Err() != nil { break }
+			if r.Context().Err() != nil {
+				break
+			}
 			fullAnswer += chunk
 			sendEvent("content", chunk)
 		}
@@ -325,7 +329,26 @@ func (h *ChatHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 查询课程信息
+	// 优先通过 Trade RPC 下单（对齐 Java：aigc 通过 TradeClient 创建订单）
+	if h.svcCtx.TradeRpc != nil {
+		resp, err := h.svcCtx.TradeRpc.PlaceOrder(r.Context(), &pbTrade.PlaceOrderReq{
+			UserId:   ctxdata.GetUserId(r.Context()),
+			CourseId: req.CourseId,
+		})
+		if err != nil {
+			response.Fail(w, r, "创建订单失败: "+err.Error())
+			return
+		}
+		response.OkWithData(w, r, map[string]interface{}{
+			"orderId":    resp.OrderId,
+			"courseName": resp.CourseName,
+			"price":      resp.Price,
+			"status":     "待支付",
+		})
+		return
+	}
+
+	// 降级：直接查库 + 写订单
 	type Course struct {
 		ID       int64  `gorm:"column:id"`
 		Name     string `gorm:"column:name"`
@@ -387,9 +410,9 @@ func (h *ChatHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
 // SkillList 获取小天所有可用能力（Skill文件 + 内部Tool + MCP服务器）
 func (h *ChatHandler) SkillList(w http.ResponseWriter, r *http.Request) {
 	result := map[string]interface{}{
-		"skills":      skill.GetManager().List(),
-		"tools":       skill.GetToolRegistry().ListTools(),
-		"mcpServers":  skill.GetMCPRegistry().ListServers(),
+		"skills":     skill.GetManager().List(),
+		"tools":      skill.GetToolRegistry().ListTools(),
+		"mcpServers": skill.GetMCPRegistry().ListServers(),
 	}
 	response.OkWithData(w, r, result)
 }
@@ -415,10 +438,10 @@ func (h *ChatHandler) InstallSkill(w http.ResponseWriter, r *http.Request) {
 // AddMCP 添加MCP服务器（支持标准配置格式）
 func (h *ChatHandler) AddMCP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name    string              `json:"name"`
-		Command string              `json:"command"`            // npx / docker / node
-		Args    []string            `json:"args"`               // 命令参数
-		Env     map[string]string   `json:"env,omitempty"`      // 环境变量
+		Name    string            `json:"name"`
+		Command string            `json:"command"`       // npx / docker / node
+		Args    []string          `json:"args"`          // 命令参数
+		Env     map[string]string `json:"env,omitempty"` // 环境变量
 	}
 	if err := httpx.Parse(r, &req); err != nil || req.Name == "" || req.Command == "" {
 		response.Fail(w, r, "请提供name和command (如: {\"name\":\"hotnews\",\"command\":\"npx\",\"args\":[\"-y\",\"@wopal/mcp-server-hotnews\"]})")
@@ -549,7 +572,7 @@ func (h *ChatHandler) handleCommand(ctx context.Context, question string, sendEv
 			sendEvent("thinking", map[string]string{"step": "command", "content": fmt.Sprintf("子Agent: 检测到MCP添加命令，正在启动 %s...", name)})
 			sendEvent("tool_call", map[string]interface{}{
 				"tool": "add_mcp", "label": "启动MCP服务器",
-				"api": fmt.Sprintf("%s %s", config.Command, strings.Join(config.Args, " ")),
+				"api":    fmt.Sprintf("%s %s", config.Command, strings.Join(config.Args, " ")),
 				"params": map[string]string{"name": name, "command": config.Command},
 			})
 
@@ -580,7 +603,7 @@ func (h *ChatHandler) handleCommand(ctx context.Context, question string, sendEv
 			sendEvent("thinking", map[string]string{"step": "command", "content": fmt.Sprintf("子Agent: 检测到MCP添加命令，正在启动 %s...", name)})
 			sendEvent("tool_call", map[string]interface{}{
 				"tool": "add_mcp", "label": "启动MCP服务器",
-				"api": fmt.Sprintf("%s %s", config.Command, strings.Join(config.Args, " ")),
+				"api":    fmt.Sprintf("%s %s", config.Command, strings.Join(config.Args, " ")),
 				"params": map[string]string{"name": name, "command": config.Command},
 			})
 
@@ -1005,4 +1028,3 @@ func (h *ChatHandler) updateSession(ctx context.Context, conversationId, questio
 	opts := options.Update().SetUpsert(true)
 	_, _ = collection.UpdateOne(ctx, filter, update, opts)
 }
-

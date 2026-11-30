@@ -6,6 +6,7 @@ import (
 	"tjxt/app/course/rpc/internal/model"
 	"tjxt/app/course/rpc/internal/svc"
 	pb "tjxt/rpc/course"
+	pbLearning "tjxt/rpc/learning"
 	pbTrade "tjxt/rpc/trade"
 	pbUser "tjxt/rpc/user"
 
@@ -157,6 +158,7 @@ func (l *CourseServiceServer) GetCourseInfoById(ctx context.Context, in *pb.Cour
 		TeacherName: l.teacherName(ctx, teacher),
 		Sold:        l.soldCount(ctx, c.ID),
 		Sections:    int32(c.SectionNum),
+		LearnNum:    l.learnNum(ctx, c.ID),
 	}, nil
 }
 
@@ -176,6 +178,7 @@ func (l *CourseServiceServer) BaseInfo(ctx context.Context, in *pb.CourseBaseReq
 		Intro:    l.courseIntro(c.ID),
 		Sold:     l.soldCount(ctx, c.ID),
 		Sections: int32(c.SectionNum),
+		LearnNum: l.learnNum(ctx, c.ID),
 	}, nil
 }
 
@@ -272,6 +275,17 @@ func (l *CourseServiceServer) soldCount(ctx context.Context, courseId int64) int
 	var count int64
 	l.svcCtx.DB.Table("tj_trade.order_detail").Where("course_id = ?", courseId).Count(&count)
 	return int32(count)
+}
+
+// learnNum 查询课程学习人数（优先调用 Learning RPC）
+func (l *CourseServiceServer) learnNum(ctx context.Context, courseId int64) int32 {
+	if l.svcCtx.LearningRpc != nil {
+		resp, err := l.svcCtx.LearningRpc.CountLearningLessonByCourse(ctx, &pbLearning.CourseIdReq{CourseId: courseId})
+		if err == nil {
+			return resp.Count
+		}
+	}
+	return 0
 }
 
 // courseIntro 查询课程介绍

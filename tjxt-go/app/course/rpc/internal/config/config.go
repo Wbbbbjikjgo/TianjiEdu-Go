@@ -19,4 +19,8 @@ type Config struct {
 	UserRpc struct {
 		Target string
 	}
+	// 学习人数通过 Learning RPC 获取（对齐 Java CourseServiceImpl 调用 LearningClient）
+	LearningRpc struct {
+		Target string
+	}
 }

@@ -294,13 +294,45 @@ func searchCoursesByDB(ctx context.Context, deps *ToolRegistry, keyword string) 
 }
 
 func execOrderQuery(ctx context.Context, deps *ToolRegistry, params map[string]interface{}) (*ToolResult, error) {
+	const userId int64 = 1
+
+	// 优先走 Trade RPC（对齐 Java：aigc 通过 TradeClient 查询交易数据）
+	if deps.tradeRpc != nil {
+		resp, err := deps.tradeRpc.QueryOrderList(ctx, &pbTrade.OrderPageReq{UserId: userId, Page: 1, PageSize: 5})
+		if err == nil {
+			if len(resp.Items) == 0 {
+				return &ToolResult{Render: "empty", Label: "订单查询完成", Count: 0, Data: "暂无订单", Summary: "用户暂无订单"}, nil
+			}
+			statusMap := map[int32]string{1: "待支付", 2: "已支付", 3: "已关闭", 4: "已完成", 5: "已报名"}
+			type OD struct {
+				ID     int64  `json:"id"`
+				Amount string `json:"amount"`
+				Status string `json:"status"`
+			}
+			displays := make([]OD, 0, len(resp.Items))
+			var sb strings.Builder
+			sb.WriteString(fmt.Sprintf("找到%d个订单:\n", len(resp.Items)))
+			for _, o := range resp.Items {
+				st := statusMap[o.Status]
+				if st == "" {
+					st = "未知"
+				}
+				amount := fmt.Sprintf("¥%.0f", float64(o.RealAmount)/100)
+				displays = append(displays, OD{o.Id, amount, st})
+				sb.WriteString(fmt.Sprintf("- 订单%d: %s %s\n", o.Id, amount, st))
+			}
+			return &ToolResult{Render: "order_list", Label: "订单查询完成", Count: len(resp.Items), Data: displays, Summary: sb.String()}, nil
+		}
+	}
+
+	// 降级：查库
 	type Order struct {
 		ID          int64 `gorm:"column:id"`
 		TotalAmount int   `gorm:"column:total_amount"`
 		Status      int   `gorm:"column:status"`
 	}
 	var orders []Order
-	deps.db.WithContext(ctx).Table("tj_trade.`order`").Where("user_id = 1 AND deleted = 0").Order("create_time DESC").Limit(5).Find(&orders)
+	deps.db.WithContext(ctx).Table("tj_trade.`order`").Where("user_id = ? AND deleted = 0", userId).Order("create_time DESC").Limit(5).Find(&orders)
 
 	if len(orders) == 0 {
 		return &ToolResult{Render: "empty", Label: "订单查询完成", Count: 0, Data: "暂无订单", Summary: "用户暂无订单"}, nil

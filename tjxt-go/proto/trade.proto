@@ -18,6 +18,12 @@ service TradeService {
   rpc PrePlaceOrder(CourseIdsReq) returns (OrderConfirmResp);
   // 添加课程到购物车
   rpc AddCourse2Cart(CartAddReq) returns (Empty);
+  // 查询用户订单列表
+  rpc QueryOrderList(OrderPageReq) returns (OrderListResp);
+  // 查询订单详情
+  rpc GetOrderDetail(OrderIdReq) returns (OrderDetailResp);
+  // 创建订单（AI助手购买）
+  rpc PlaceOrder(PlaceOrderReq) returns (PlaceOrderResp);
 }
 
 message Empty {}
@@ -47,26 +53,80 @@ message BoolResp {
 }
 
 message PurchaseInfoResp {
-  int64 course_id = 1;
+  int64 course_id    = 1;
   int32 total_bought = 2;
-  bool has_bought = 3;
+  bool  has_bought   = 3;
 }
 
 message OrderConfirmResp {
-  repeated OrderCourseInfo courses = 1;
-  int32 total_price = 2;
-  int32 discount_price = 3;
-  int32 actual_price = 4;
+  repeated OrderCourseInfo courses        = 1;
+  int32                    total_price    = 2;
+  int32                    discount_price = 3;
+  int32                    actual_price   = 4;
 }
 
 message OrderCourseInfo {
-  int64 course_id = 1;
-  string name = 2;
-  int32 price = 3;
+  int64  course_id = 1;
+  string name      = 2;
+  int32  price     = 3;
   string cover_url = 4;
 }
 
 message CartAddReq {
   int64 course_id = 1;
-  int64 user_id = 2;
+  int64 user_id   = 2;
+}
+
+message OrderPageReq {
+  int64 user_id   = 1;
+  int32 status    = 2;
+  int32 page      = 3;
+  int32 page_size = 4;
+}
+
+message OrderInfo {
+  int64  id           = 1;
+  int64  user_id      = 2;
+  int32  status       = 3;
+  int32  total_amount = 4;
+  int32  real_amount  = 5;
+  string message      = 6;
+  int64  create_time  = 7; // 毫秒时间戳
+}
+
+message OrderListResp {
+  repeated OrderInfo items = 1;
+  int64              total = 2;
+}
+
+message OrderIdReq {
+  int64 id = 1;
+}
+
+message OrderDetailInfo {
+  int64  id        = 1;
+  int64  order_id  = 2;
+  int64  course_id = 3;
+  string name      = 4;
+  string cover_url = 5;
+  int32  price     = 6;
+  int32  status    = 7;
+}
+
+message OrderDetailResp {
+  OrderInfo               order   = 1;
+  repeated OrderDetailInfo details = 2;
+}
+
+message PlaceOrderReq {
+  int64 user_id   = 1;
+  int64 course_id = 2;
+}
+
+message PlaceOrderResp {
+  int64  order_id    = 1;
+  int64  course_id   = 2;
+  string course_name = 3;
+  int32  price       = 4;
+  int32  status      = 5;
 }
