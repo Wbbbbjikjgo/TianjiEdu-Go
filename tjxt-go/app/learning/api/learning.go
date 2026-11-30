@@ -12,6 +12,7 @@ import (
 	pbAigc "tjxt/rpc/aigc"
 	pbCourse "tjxt/rpc/course"
 	pbRemark "tjxt/rpc/remark"
+	pbSearch "tjxt/rpc/search"
 	pbUser "tjxt/rpc/user"
 
 	"github.com/zeromicro/go-zero/core/conf"
@@ -46,6 +47,9 @@ type Config struct {
 	Aigc struct {
 		Target string
 		UserId int64 `json:",default=9999"`
+	}
+	SearchRpc struct {
+		Target string
 	}
 }
 
@@ -96,9 +100,18 @@ func main() {
 		}
 	}
 
+	var searchRpc pbSearch.SearchServiceClient
+	if c.SearchRpc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.SearchRpc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Search RPC 失败: %v", err)
+		} else {
+			searchRpc = pbSearch.NewSearchServiceClient(cli.Conn())
+		}
+	}
+
 	deps := &handler.Deps{
 		DB: db, CourseRpc: courseRpc, UserRpc: userRpc, RemarkRpc: remarkRpc,
-		AigcRpc: aigcRpc, AiUserId: c.Aigc.UserId,
+		AigcRpc: aigcRpc, SearchRpc: searchRpc, AiUserId: c.Aigc.UserId,
 	}
 
 	server := rest.MustNewServer(c.RestConf)

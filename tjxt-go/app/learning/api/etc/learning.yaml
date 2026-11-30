@@ -21,6 +21,8 @@ RemarkRpc:
 Aigc:
   Target: localhost:9094
   UserId: 9999
+SearchRpc:
+  Target: localhost:9085
 
 Nacos:
   Host: localhost

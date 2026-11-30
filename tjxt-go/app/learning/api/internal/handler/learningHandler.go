@@ -12,6 +12,7 @@ import (
 	pbAigc "tjxt/rpc/aigc"
 	pbCourse "tjxt/rpc/course"
 	pbRemark "tjxt/rpc/remark"
+	pbSearch "tjxt/rpc/search"
 	pbUser "tjxt/rpc/user"
 
 	"github.com/zeromicro/go-zero/rest/httpx"
@@ -354,6 +355,7 @@ func NotePage(deps *Deps) http.HandlerFunc {
 		if courseId := r.URL.Query().Get("courseId"); courseId != "" {
 			query = query.Where("course_id = ?", courseId)
 		}
+		query = deps.applyCourseNameFilter(r.Context(), query, r.URL.Query().Get("courseName"))
 		var total int64
 		query.Count(&total)
 		var list []Note
@@ -521,6 +523,7 @@ func InteractionQuestionPage(deps *Deps) http.HandlerFunc {
 		if courseId := r.URL.Query().Get("courseId"); courseId != "" {
 			query = query.Where("course_id = ?", courseId)
 		}
+		query = deps.applyCourseNameFilter(r.Context(), query, r.URL.Query().Get("courseName"))
 		var total int64
 		query.Count(&total)
 		var list []InteractionQuestion
@@ -656,7 +659,23 @@ type Deps struct {
 	UserRpc   pbUser.UserServiceClient
 	RemarkRpc pbRemark.RemarkServiceClient
 	AigcRpc   pbAigc.AigcServiceClient
+	SearchRpc pbSearch.SearchServiceClient
 	AiUserId  int64
+}
+
+// applyCourseNameFilter 按课程名过滤：通过 Search RPC 查课程ID，再过滤 course_id
+func (d *Deps) applyCourseNameFilter(ctx context.Context, query *gorm.DB, courseName string) *gorm.DB {
+	if courseName == "" {
+		return query
+	}
+	if d.SearchRpc == nil {
+		return query
+	}
+	resp, err := d.SearchRpc.QueryCoursesIdByName(ctx, &pbSearch.KeywordReq{Keyword: courseName})
+	if err != nil || len(resp.Ids) == 0 {
+		return query.Where("1 = 0")
+	}
+	return query.Where("course_id IN ?", resp.Ids)
 }
 
 func dedupIds(ids []int64) []int64 {
