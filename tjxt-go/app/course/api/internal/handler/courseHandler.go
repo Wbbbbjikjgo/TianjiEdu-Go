@@ -494,5 +494,58 @@ func SaveCourseMedia(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
+// CataSaveDTO 章节保存（对齐 Java CataSaveDTO）
+type CataSaveDTO struct {
+	ID       int64         `json:"id"`
+	Type     int           `json:"type"` // 1-章 2-节 3-测试
+	Name     string        `json:"name"`
+	Index    int           `json:"index"`
+	Sections []CataSaveDTO `json:"sections"`
+}
+
+// SaveCatalogues 保存课程章节目录（POST /courses/catas/save/:id/:step）
+func SaveCatalogues(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		courseId, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		if courseId == 0 {
+			response.Fail(w, r, "无效的课程ID")
+			return
+		}
+		var chapters []CataSaveDTO
+		if err := httpx.Parse(r, &chapters); err != nil {
+			response.Fail(w, r, "参数错误")
+			return
+		}
+
+		base := time.Now().UnixNano() / 1e6
+		nextId := func() int64 { base++; return base }
+
+		sectionCount := 0
+		for i := range chapters {
+			ch := &chapters[i]
+			if ch.ID == 0 {
+				ch.ID = nextId()
+			}
+			svcCtx.DB.Exec("INSERT INTO course_catalogue (id, name, course_id, type, parent_catalogue_id, c_index, deleted) VALUES (?, ?, ?, 1, 0, ?, 0) "+
+				"ON DUPLICATE KEY UPDATE name = VALUES(name), c_index = VALUES(c_index), deleted = 0",
+				ch.ID, ch.Name, courseId, i+1)
+
+			for j := range ch.Sections {
+				sec := &ch.Sections[j]
+				if sec.ID == 0 {
+					sec.ID = nextId()
+				}
+				sectionCount++
+				svcCtx.DB.Exec("INSERT INTO course_catalogue (id, name, course_id, type, parent_catalogue_id, trailer, c_index, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, 0) "+
+					"ON DUPLICATE KEY UPDATE name = VALUES(name), parent_catalogue_id = VALUES(parent_catalogue_id), c_index = VALUES(c_index), deleted = 0",
+					sec.ID, sec.Name, courseId, sec.Type, ch.ID, 0, j+1)
+			}
+		}
+
+		svcCtx.DB.Exec("UPDATE course SET section_num = ? WHERE id = ?", sectionCount, courseId)
+		response.Ok(w, r)
+	}
+}
+
 // 确保 gorm 包被使用
 var _ *gorm.DB

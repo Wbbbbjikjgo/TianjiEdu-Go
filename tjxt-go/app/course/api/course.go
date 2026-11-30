@@ -41,6 +41,7 @@ func main() {
 		{Method: http.MethodGet, Path: "/courses/page", Handler: handler.CoursePage(ctx)},
 		{Method: http.MethodGet, Path: "/courses/checkName", Handler: handler.CheckCourseName(ctx)},
 		{Method: http.MethodGet, Path: "/courses/catas/:id", Handler: handler.GetCourseCatalogs(ctx)},
+		{Method: http.MethodPost, Path: "/courses/catas/save/:id/:step", Handler: handler.SaveCatalogues(ctx)},
 		{Method: http.MethodGet, Path: "/courses/teachers/:id", Handler: handler.GetCourseTeachers(ctx)},
 		{Method: http.MethodPost, Path: "/courses/teachers/save", Handler: handler.SaveCourseTeachers(ctx)},
 		{Method: http.MethodPost, Path: "/courses/subjects/save/:id", Handler: handler.SaveCourseSubjects(ctx)},
