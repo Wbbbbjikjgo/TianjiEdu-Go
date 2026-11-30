@@ -39,8 +39,63 @@ func main() {
 		},
 		{
 			Method:  http.MethodGet,
+			Path:    "/users/me",
+			Handler: handler.CurrentUser(ctx),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/users/list",
+			Handler: handler.QueryUserByIds(ctx),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/users/ids",
+			Handler: handler.ExchangeUserIdWithPhone(ctx),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/users/checkCellphone",
+			Handler: handler.CheckCellphone(ctx),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/users/:id/type",
+			Handler: handler.QueryUserType(ctx),
+		},
+		{
+			Method:  http.MethodGet,
 			Path:    "/users/:id",
 			Handler: handler.NewQueryUserHandler(ctx).QueryUser,
+		},
+		{
+			Method:  http.MethodPost,
+			Path:    "/users",
+			Handler: handler.CreateUser(ctx),
+		},
+		{
+			Method:  http.MethodPut,
+			Path:    "/users/:id/password/default",
+			Handler: handler.ResetPassword(ctx),
+		},
+		{
+			Method:  http.MethodPut,
+			Path:    "/users/:id/status/:status",
+			Handler: handler.UpdateUserStatus(ctx),
+		},
+		{
+			Method:  http.MethodPut,
+			Path:    "/users/:id",
+			Handler: handler.UpdateUser(ctx),
+		},
+		{
+			Method:  http.MethodPost,
+			Path:    "/students/register",
+			Handler: handler.CreateUser(ctx),
+		},
+		{
+			Method:  http.MethodPut,
+			Path:    "/students/password",
+			Handler: handler.ChangePassword(ctx),
 		},
 		{
 			Method:  http.MethodGet,

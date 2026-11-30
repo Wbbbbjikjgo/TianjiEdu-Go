@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"tjxt/app/user/api/internal/svc"
+	"tjxt/common/core/ctxdata"
 	"tjxt/common/core/response"
 	pbAuth "tjxt/rpc/auth"
 	pbCourse "tjxt/rpc/course"
@@ -295,5 +296,232 @@ func StaffPage(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		}
 		pages := (total + int64(pageSize) - 1) / int64(pageSize)
 		response.OkPage(w, r, total, pages, items)
+	}
+}
+
+// ========== 用户管理（对齐 Java UserController/StudentController） ==========
+
+func currentUid(r *http.Request) int64 {
+	if id := ctxdata.GetUserId(r.Context()); id > 0 {
+		return id
+	}
+	return 1
+}
+
+func parseIdList(s string) []int64 {
+	var ids []int64
+	for _, p := range splitComma(s) {
+		if id, err := strconv.ParseInt(p, 10, 64); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func splitComma(s string) []string {
+	var out []string
+	cur := ""
+	for _, ch := range s {
+		if ch == ',' {
+			if cur != "" {
+				out = append(out, cur)
+			}
+			cur = ""
+			continue
+		}
+		if ch != ' ' {
+			cur += string(ch)
+		}
+	}
+	if cur != "" {
+		out = append(out, cur)
+	}
+	return out
+}
+
+// ExchangeUserIdWithPhone 根据手机号换取用户ID
+func ExchangeUserIdWithPhone(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		phone := r.URL.Query().Get("phone")
+		if svcCtx.UserRpc != nil {
+			if resp, err := svcCtx.UserRpc.ExchangeUserIdWithPhone(r.Context(), &pb.PhoneReq{Phone: phone}); err == nil {
+				response.OkWithData(w, r, resp.UserId)
+				return
+			}
+		}
+		var id int64
+		svcCtx.DB.Table("user").Select("id").Where("cell_phone = ?", phone).Scan(&id)
+		response.OkWithData(w, r, id)
+	}
+}
+
+// QueryUserType 查询用户类型
+func QueryUserType(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		if svcCtx.UserRpc != nil {
+			if resp, err := svcCtx.UserRpc.QueryUserType(r.Context(), &pb.UserIdReq{Id: id}); err == nil {
+				response.OkWithData(w, r, resp.Type)
+				return
+			}
+		}
+		var userType int
+		svcCtx.DB.Table("user").Select("type").Where("id = ?", id).Scan(&userType)
+		response.OkWithData(w, r, userType)
+	}
+}
+
+// QueryUserByIds 批量查询用户
+func QueryUserByIds(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ids := parseIdList(r.URL.Query().Get("ids"))
+		if len(ids) == 0 {
+			response.OkWithData(w, r, []interface{}{})
+			return
+		}
+		if svcCtx.UserRpc != nil {
+			if resp, err := svcCtx.UserRpc.QueryUserByIds(r.Context(), &pb.UserIdsReq{Ids: ids}); err == nil {
+				response.OkWithData(w, r, resp.Users)
+				return
+			}
+		}
+		type U struct {
+			ID        int64  `gorm:"column:id" json:"id"`
+			Username  string `gorm:"column:username" json:"username"`
+			CellPhone string `gorm:"column:cell_phone" json:"cellPhone"`
+			Status    int    `gorm:"column:status" json:"status"`
+			Type      int    `gorm:"column:type" json:"type"`
+		}
+		var list []U
+		svcCtx.DB.Table("user").Where("id IN ?", ids).Find(&list)
+		response.OkWithData(w, r, list)
+	}
+}
+
+// CurrentUser 当前登录用户
+func CurrentUser(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		uid := currentUid(r)
+		if svcCtx.UserRpc != nil {
+			if resp, err := svcCtx.UserRpc.QueryUserById(r.Context(), &pb.UserIdReq{Id: uid}); err == nil {
+				response.OkWithData(w, r, resp)
+				return
+			}
+		}
+		response.OkWithData(w, r, map[string]int64{"id": uid})
+	}
+}
+
+// CheckCellphone 校验手机号是否存在
+func CheckCellphone(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		phone := r.URL.Query().Get("cellphone")
+		if phone == "" {
+			phone = r.URL.Query().Get("cellPhone")
+		}
+		var count int64
+		svcCtx.DB.Table("user").Where("cell_phone = ?", phone).Count(&count)
+		response.OkWithData(w, r, map[string]bool{"exists": count > 0})
+	}
+}
+
+// ResetPassword 重置密码（默认 123456）
+func ResetPassword(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		svcCtx.DB.Table("user").Where("id = ?", id).Update("password", "123456")
+		response.Ok(w, r)
+	}
+}
+
+// UpdateUserStatus 启用/禁用用户
+func UpdateUserStatus(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		status, _ := strconv.Atoi(pathvar.Vars(r)["status"])
+		svcCtx.DB.Table("user").Where("id = ?", id).Update("status", status)
+		response.Ok(w, r)
+	}
+}
+
+// UpdateUser 修改用户详情
+func UpdateUser(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(pathvar.Vars(r)["id"], 10, 64)
+		var req struct {
+			Name string `json:"name"`
+			Icon string `json:"icon"`
+			Job  string `json:"job"`
+		}
+		if err := httpx.Parse(r, &req); err != nil {
+			response.Fail(w, r, "参数错误")
+			return
+		}
+		svcCtx.DB.Table("user_detail").Where("id = ?", id).Updates(map[string]interface{}{
+			"name": req.Name, "icon": req.Icon, "job": req.Job,
+		})
+		response.Ok(w, r)
+	}
+}
+
+// CreateUser 新增用户（学生注册/后台新增）
+func CreateUser(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Username  string `json:"username"`
+			CellPhone string `json:"cellPhone"`
+			Password  string `json:"password"`
+			Type      int    `json:"type"`
+			Name      string `json:"name"`
+		}
+		if err := httpx.Parse(r, &req); err != nil || req.CellPhone == "" {
+			response.Fail(w, r, "参数错误")
+			return
+		}
+		var count int64
+		svcCtx.DB.Table("user").Where("cell_phone = ?", req.CellPhone).Count(&count)
+		if count > 0 {
+			response.Fail(w, r, "手机号已注册")
+			return
+		}
+		userType := req.Type
+		if userType == 0 {
+			userType = 2
+		}
+		if req.Password == "" {
+			req.Password = "123456"
+		}
+		id := time.Now().UnixNano() / 1e6
+		name := req.Name
+		if name == "" {
+			name = req.Username
+		}
+		svcCtx.DB.Exec("INSERT INTO user (id, username, cell_phone, password, status, type) VALUES (?, ?, ?, ?, 1, ?)",
+			id, req.Username, req.CellPhone, req.Password, userType)
+		svcCtx.DB.Exec("INSERT INTO user_detail (id, type, name) VALUES (?, ?, ?)", id, userType, name)
+		response.OkWithData(w, r, map[string]int64{"id": id})
+	}
+}
+
+// ChangePassword 修改当前用户密码
+func ChangePassword(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			OldPassword string `json:"oldPassword"`
+			NewPassword string `json:"newPassword"`
+		}
+		if err := httpx.Parse(r, &req); err != nil || req.NewPassword == "" {
+			response.Fail(w, r, "参数错误")
+			return
+		}
+		uid := currentUid(r)
+		var count int64
+		svcCtx.DB.Table("user").Where("id = ? AND password = ?", uid, req.OldPassword).Count(&count)
+		if count == 0 {
+			response.Fail(w, r, "原密码错误")
+			return
+		}
+		svcCtx.DB.Table("user").Where("id = ?", uid).Update("password", req.NewPassword)
+		response.Ok(w, r)
 	}
 }
