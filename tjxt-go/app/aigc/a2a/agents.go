@@ -10,6 +10,8 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/redis/go-redis/v9"
 
+	"tjxt/app/aigc/rag"
+
 	pbAuth "tjxt/rpc/auth"
 	pbCourse "tjxt/rpc/course"
 	pbExam "tjxt/rpc/exam"
@@ -34,6 +36,8 @@ type Clients struct {
 	Search    pbSearch.SearchServiceClient
 	Message   pbMessage.MessageServiceClient
 	Auth      pbAuth.AuthServiceClient
+	// Knowledge RAG 知识库（平台/售后/活动/规则等）
+	Knowledge *rag.Pipeline
 }
 
 // Runtime aigc 多智能体运行时
@@ -74,6 +78,9 @@ func BuildRuntime(c *Clients, chatModel model.ToolCallingChatModel, baseURL stri
 	buildSearchAgent(c, registry, url("search"))
 	buildMessageAgent(c, registry, url("message"))
 	buildAuthAgent(c, registry, url("auth"))
+	if c.Knowledge != nil {
+		buildKnowledgeAgent(c, registry, url("knowledge"))
+	}
 
 	return &Runtime{
 		Registry:  registry,
@@ -473,6 +480,34 @@ func buildMessageAgent(c *Clients, reg *Registry, url string) {
 		})
 	})
 	reg.Register("message", a, url)
+}
+
+func buildKnowledgeAgent(c *Clients, reg *Registry, url string) {
+	a := NewAgent("KnowledgeAgent", "知识库模块：平台介绍、售后、活动、规则等（RAG 检索增强）", "1.0.0")
+	a.Register(&ToolSpec{
+		Name:        "search_knowledge",
+		Description: "检索天机学堂知识库（平台介绍、售后、活动、规则、社区等）",
+		Tags:        []string{"rag", "knowledge"},
+		Required:    []string{"question"},
+		Parameters:  map[string]any{"question": map[string]any{"type": "string", "description": "用户问题"}},
+	}, func(ctx context.Context, p map[string]any) (any, error) {
+		if c.Knowledge == nil {
+			return nil, fmt.Errorf("知识库未启用")
+		}
+		res, err := c.Knowledge.Query(ctx, pStr(p, "question"))
+		if err != nil {
+			return nil, err
+		}
+		docs := make([]map[string]any, 0, len(res.Documents))
+		for _, d := range res.Documents {
+			docs = append(docs, map[string]any{
+				"source": d.Source, "question": d.Question, "section": d.Section,
+				"content": d.Content, "score": d.Score,
+			})
+		}
+		return map[string]any{"fromCache": res.FromCache, "total": len(docs), "documents": docs}, nil
+	})
+	reg.Register("knowledge", a, url)
 }
 
 func buildAuthAgent(c *Clients, reg *Registry, url string) {

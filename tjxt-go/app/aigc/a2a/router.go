@@ -39,6 +39,7 @@ var intentRoutes = map[string]struct{ Agent, Skill string }{
 	"user_info":         {"user", "get_user"},
 	"role_query":        {"auth", "get_role"},
 	"message_send":      {"message", "send_sms"},
+	"knowledge_query":   {"knowledge", "search_knowledge"},
 }
 
 // Router 意图路由器（对应 A2A orchestrator/router）
@@ -67,6 +68,9 @@ func (r *Router) Route(ctx context.Context, convId, question string, userID int6
 		} else {
 			mergeSlots(sess.Slots, newSlots)
 		}
+		if sess.Skill == "search_knowledge" {
+			sess.Slots["question"] = question
+		}
 		return r.invoke(ctx, sess, sess.Intent, sess.Agent, sess.Skill, userID, confirm)
 	}
 
@@ -85,14 +89,18 @@ func (r *Router) Route(ctx context.Context, convId, question string, userID int6
 	}
 	sess.Agent = route.Agent
 	sess.Skill = route.Skill
+	if route.Skill == "search_knowledge" {
+		sess.Slots["question"] = question
+	}
 	return r.invoke(ctx, sess, ir.Intent, route.Agent, route.Skill, userID, confirm)
 }
 
 func (r *Router) invoke(ctx context.Context, sess *Session, intent, agentName, skill string, userID int64, confirm bool) RouteResult {
 	agent, ok := r.registry.Get(agentName)
 	if !ok {
+		// Agent 未注册（如 RAG 未启用时的 knowledge）→ 回退到通用对话
 		sess.Pending = false
-		return RouteResult{Success: false, Agent: agentName, Intent: intent, Skill: skill, Message: "未注册的 Agent: " + agentName}
+		return RouteResult{Success: true, Agent: "general", Intent: intent, Skill: skill, Slots: sess.Slots}
 	}
 	spec, ok := agent.GetSpec(skill)
 	if !ok {

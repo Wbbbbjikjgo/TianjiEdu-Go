@@ -193,7 +193,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	a2aClients := &a2a.Clients{
 		Course: courseRpc, Trade: tradeRpc, User: userRpc, Learning: learningRpc,
 		Exam: examRpc, Promotion: promotionRpc, Remark: remarkRpc, Search: searchRpc,
-		Message: messageRpc, Auth: authRpc,
+		Message: messageRpc, Auth: authRpc, Knowledge: ragPipeline,
 	}
 	rdb := redis.NewClient(&redis.Options{Addr: c.Redis.Host, Password: c.Redis.Pass})
 	runtime := a2a.BuildRuntime(a2aClients, chatModel, fmt.Sprintf("http://localhost:%d", c.Port), rdb)
