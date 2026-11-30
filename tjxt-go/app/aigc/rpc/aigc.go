@@ -14,6 +14,7 @@ import (
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
+	"tjxt/common/rpcmeta"
 )
 
 var configFile = flag.String("f", "app/aigc/rpc/etc/aigc-rpc.yaml", "the config file")
@@ -31,6 +32,7 @@ func main() {
 	svr := zrpc.MustNewServer(c.RpcServerConf, func(grpcServer *grpc.Server) {
 		pb.RegisterAigcServiceServer(grpcServer, server)
 	})
+	svr.AddUnaryInterceptors(rpcmeta.UnaryServerInterceptor)
 	defer svr.Stop()
 
 	fmt.Printf("AIGC RPC服务启动在端口 %s\n", c.ListenOn)

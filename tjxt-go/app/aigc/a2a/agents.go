@@ -44,8 +44,12 @@ type Runtime struct {
 	Intent    *IntentRecognizer
 	Planner   *Planner
 	Audit     *Audit
+	Guard     *Guard
+	Memory    *LongTermMemory
 	ChatModel model.ToolCallingChatModel
 	BaseURL   string
+	// Persist 可选：将对话持久化（如写入 MongoDB）
+	Persist func(convId, question, answer string)
 }
 
 // BuildRuntime 构建所有模块 Agent 与路由器
@@ -55,6 +59,8 @@ func BuildRuntime(c *Clients, chatModel model.ToolCallingChatModel, baseURL stri
 	slots := NewSlotFiller()
 	intent := NewIntentRecognizer(chatModel)
 	audit := NewAudit(500)
+	guard := NewGuard()
+	memory := NewLongTermMemory(rdb)
 
 	url := func(name string) string { return strings.TrimRight(baseURL, "/") + "/a2a/agents/" + name }
 
@@ -71,11 +77,13 @@ func BuildRuntime(c *Clients, chatModel model.ToolCallingChatModel, baseURL stri
 
 	return &Runtime{
 		Registry:  registry,
-		Router:    NewRouter(registry, intent, slots, ctxmgr, audit),
+		Router:    NewRouter(registry, intent, slots, ctxmgr, audit, guard),
 		Context:   ctxmgr,
 		Intent:    intent,
 		Planner:   NewPlanner(chatModel, registry, audit),
 		Audit:     audit,
+		Guard:     guard,
+		Memory:    memory,
 		ChatModel: chatModel,
 		BaseURL:   baseURL,
 	}

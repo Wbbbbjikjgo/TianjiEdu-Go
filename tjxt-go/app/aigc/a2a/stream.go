@@ -74,6 +74,15 @@ func StreamChat(rt *Runtime) http.HandlerFunc {
 		rt.Context.AddMessage(convId, "user", req.Question)
 		confirm := req.Confirm || IsConfirm(req.Question)
 
+		if rt.Guard != nil {
+			if ok, reason := CheckInput(req.Question); !ok {
+				send("content", reason)
+				rt.Context.AddMessage(convId, "assistant", reason)
+				done()
+				return
+			}
+		}
+
 		if req.Plan || shouldPlan(req.Question) {
 			rt.streamPlan(ctx, convId, req.Question, userID, confirm, send)
 			done()
@@ -90,6 +99,8 @@ func StreamChat(rt *Runtime) http.HandlerFunc {
 				answer = generalSystemPrompt
 			}
 			rt.Context.AddMessage(convId, "assistant", answer)
+			rt.remember(ctx, convId, req.Question, res)
+			rt.persist(convId, req.Question, answer)
 			done()
 			return
 		}
@@ -102,6 +113,7 @@ func StreamChat(rt *Runtime) http.HandlerFunc {
 		if len(res.Missing) > 0 || res.NeedConfirm {
 			send("content", res.Message)
 			rt.Context.AddMessage(convId, "assistant", res.Message)
+			rt.persist(convId, req.Question, res.Message)
 			done()
 			return
 		}
@@ -109,6 +121,7 @@ func StreamChat(rt *Runtime) http.HandlerFunc {
 			msg := "处理失败：" + firstNonEmpty(res.Message, "未知错误")
 			send("content", msg)
 			rt.Context.AddMessage(convId, "assistant", msg)
+			rt.persist(convId, req.Question, msg)
 			done()
 			return
 		}
@@ -125,6 +138,8 @@ func StreamChat(rt *Runtime) http.HandlerFunc {
 			answer = formatAnswer(res)
 		}
 		rt.Context.AddMessage(convId, "assistant", answer)
+		rt.remember(ctx, convId, req.Question, res)
+		rt.persist(convId, req.Question, answer)
 		done()
 	}
 }
@@ -185,11 +200,20 @@ func (rt *Runtime) streamPlan(ctx context.Context, convId, question string, user
 		answer = "已完成多步任务。"
 	}
 	rt.Context.AddMessage(convId, "assistant", answer)
+	rt.persist(convId, question, answer)
+	if rt.Memory != nil {
+		rt.Memory.Remember(ctx, convId, "问:"+truncate(question, 60)+" => 多步任务")
+	}
 }
 
 func (rt *Runtime) streamAnswer(ctx context.Context, convId, system string, send func(string, any)) string {
 	if rt.ChatModel == nil {
 		return ""
+	}
+	if rt.Memory != nil {
+		if mem := rt.Memory.Recall(ctx, convId); mem != "" {
+			system += "\n【长期记忆】\n" + mem
+		}
 	}
 	msgs := []*schema.Message{schema.SystemMessage(system)}
 	for _, m := range rt.Context.Messages(convId, 8) {
@@ -265,4 +289,32 @@ func MetricsHandler(rt *Runtime) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, rt.Audit.Metrics())
 	}
+}
+
+func (rt *Runtime) persist(convId, question, answer string) {
+	if rt.Persist != nil && answer != "" {
+		rt.Persist(convId, question, answer)
+	}
+}
+
+func (rt *Runtime) remember(ctx context.Context, convId, question string, res RouteResult) {
+	if rt.Memory == nil {
+		return
+	}
+	line := "问:" + truncate(question, 60)
+	if res.Agent != "" {
+		line += " => " + res.Agent
+		if res.Skill != "" {
+			line += "." + res.Skill
+		}
+	}
+	rt.Memory.Remember(ctx, convId, line)
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }

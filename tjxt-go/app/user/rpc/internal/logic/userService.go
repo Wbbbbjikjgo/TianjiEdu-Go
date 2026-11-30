@@ -3,8 +3,8 @@ package logic
 import (
 	"context"
 
-	"tjxt/app/user/rpc/internal/svc"
 	"tjxt/app/user/rpc/internal/model"
+	"tjxt/app/user/rpc/internal/svc"
 	pb "tjxt/rpc/user"
 
 	"google.golang.org/grpc/codes"
@@ -72,17 +72,17 @@ func (l *UserServiceServer) QueryUserByIds(ctx context.Context, in *pb.UserIdsRe
 	var users []model.User
 	err := l.svcCtx.DB.Where("id IN ?", in.Ids).Find(&users).Error
 	if err != nil {
-		return nil, status.Error(codes.Internal, "查询失败: " + err.Error())
+		return nil, status.Error(codes.Internal, "查询失败: "+err.Error())
 	}
 
 	resp := &pb.UserListResp{}
 	for _, u := range users {
 		resp.Users = append(resp.Users, &pb.UserResp{
-			Id:       u.ID,
-			Username: u.Username,
+			Id:        u.ID,
+			Username:  u.Username,
 			CellPhone: u.CellPhone,
-			Status:   int32(u.Status),
-			Type:     int32(u.Type),
+			Status:    int32(u.Status),
+			Type:      int32(u.Type),
 		})
 	}
 	return resp, nil
@@ -126,7 +126,7 @@ func (l *UserServiceServer) QueryTeachersByIds(ctx context.Context, in *pb.UserI
 	var details []model.UserDetail
 	err := l.svcCtx.DB.Where("id IN ? AND type = 3", in.Ids).Find(&details).Error
 	if err != nil {
-		return nil, status.Error(codes.Internal, "查询失败: " + err.Error())
+		return nil, status.Error(codes.Internal, "查询失败: "+err.Error())
 	}
 
 	resp := &pb.TeacherListResp{}

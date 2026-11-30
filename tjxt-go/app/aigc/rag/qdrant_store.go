@@ -84,8 +84,8 @@ func (s *QdrantStore) AddPoints(ctx context.Context, points []qdrantPoint) error
 // Search 向量相似度搜索（余弦相似度）
 func (s *QdrantStore) Search(ctx context.Context, queryVector []float32, topK int, filter map[string]string) ([]Document, error) {
 	body := map[string]interface{}{
-		"vector": queryVector,
-		"limit":  topK,
+		"vector":       queryVector,
+		"limit":        topK,
 		"with_payload": true,
 	}
 

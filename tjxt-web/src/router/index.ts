@@ -18,6 +18,12 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/chat/index.vue'),
         meta: { title: 'AI助理' },
       },
+      {
+        path: 'agents',
+        name: 'Agents',
+        component: () => import('@/views/agents/index.vue'),
+        meta: { title: '智能体中心' },
+      },
     ],
   },
 ]

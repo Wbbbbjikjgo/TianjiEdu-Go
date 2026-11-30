@@ -12,10 +12,10 @@ import (
 
 // RedisMemory 基于Redis的对话记忆实现
 type RedisMemory struct {
-	client     *redis.Client
-	prefix     string        // key前缀
-	maxMessages int          // 最大保留消息数
-	ttl        time.Duration // 过期时间
+	client      *redis.Client
+	prefix      string        // key前缀
+	maxMessages int           // 最大保留消息数
+	ttl         time.Duration // 过期时间
 }
 
 // RedisMemoryConfig Redis记忆配置

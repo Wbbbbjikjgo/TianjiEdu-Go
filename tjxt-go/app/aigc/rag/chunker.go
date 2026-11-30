@@ -12,12 +12,12 @@ import (
 
 // Chunk 文档块（向量化和检索的最小单元）
 type Chunk struct {
-	ID        string            `json:"id"`         // 唯一标识（SHA256哈希）
-	Content   string            `json:"content"`    // 块文本内容
-	Source    string            `json:"source"`     // 来源文件名
-	Question  string            `json:"question"`   // 原始问题（如果是QA格式）
-	Section   string            `json:"section"`    // 所属章节
-	Metadata  map[string]string `json:"metadata"`   // 额外元数据
+	ID       string            `json:"id"`       // 唯一标识（SHA256哈希）
+	Content  string            `json:"content"`  // 块文本内容
+	Source   string            `json:"source"`   // 来源文件名
+	Question string            `json:"question"` // 原始问题（如果是QA格式）
+	Section  string            `json:"section"`  // 所属章节
+	Metadata map[string]string `json:"metadata"` // 额外元数据
 }
 
 // Chunker Markdown文档分块器

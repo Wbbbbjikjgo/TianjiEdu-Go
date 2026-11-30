@@ -69,10 +69,10 @@ func (r *Reranker) Rerank(ctx context.Context, query string, docs []Document) ([
 		batch := docTexts[i:end]
 
 		reqBody := map[string]interface{}{
-			"query":           query,
-			"documents":       batch,
-			"model":           r.model,
-			"top_n":           len(batch),
+			"query":            query,
+			"documents":        batch,
+			"model":            r.model,
+			"top_n":            len(batch),
 			"return_documents": false,
 		}
 

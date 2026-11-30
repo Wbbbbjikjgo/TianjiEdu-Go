@@ -8,6 +8,10 @@
             <span class="logo-text">天机学堂</span>
             <span class="logo-sub">TIANJI ONLINE SCHOOL</span>
           </h1>
+          <nav class="header-nav">
+            <span class="nav-item" :class="{ active: $route.path === '/' }" @click="$router.push('/')">AI助理</span>
+            <span class="nav-item" :class="{ active: $route.path === '/agents' }" @click="$router.push('/agents')">智能体</span>
+          </nav>
         </div>
 
         <div class="header-right">
@@ -102,6 +106,35 @@ function handleCommand(command: string) {
 
 .header-left {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.header-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-item {
+  font-size: 14px;
+  color: #606266;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.nav-item:hover {
+  color: #409eff;
+  background: #ecf5ff;
+}
+
+.nav-item.active {
+  color: #409eff;
+  background: #ecf5ff;
+  font-weight: 600;
 }
 
 .logo {

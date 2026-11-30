@@ -8,7 +8,7 @@ import (
 type Config struct {
 	zrpc.RpcServerConf
 	Nacos nacos.NacosConfig
-	AI struct {
+	AI    struct {
 		DashScope struct {
 			ApiKey string
 			Model  string

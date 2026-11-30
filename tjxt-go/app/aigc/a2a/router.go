@@ -5,6 +5,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tjxt/pkg/observability"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // RouteResult 路由结果
@@ -44,10 +48,11 @@ type Router struct {
 	slots    *SlotFiller
 	ctxmgr   *ContextManager
 	audit    *Audit
+	guard    *Guard
 }
 
-func NewRouter(registry *Registry, intent *IntentRecognizer, slots *SlotFiller, ctxmgr *ContextManager, audit *Audit) *Router {
-	return &Router{registry: registry, intent: intent, slots: slots, ctxmgr: ctxmgr, audit: audit}
+func NewRouter(registry *Registry, intent *IntentRecognizer, slots *SlotFiller, ctxmgr *ContextManager, audit *Audit, guard *Guard) *Router {
+	return &Router{registry: registry, intent: intent, slots: slots, ctxmgr: ctxmgr, audit: audit, guard: guard}
 }
 
 // Route 主路由：识别意图→补槽→选 Agent/Skill→校验→执行
@@ -95,12 +100,39 @@ func (r *Router) invoke(ctx context.Context, sess *Session, intent, agentName, s
 		return RouteResult{Success: false, Agent: agentName, Intent: intent, Skill: skill, Message: "技能不存在: " + skill}
 	}
 
+	if r.guard != nil {
+		if !r.guard.Rate.Allow(sess.ID) {
+			sess.Pending = false
+			return RouteResult{Success: false, Agent: agentName, Intent: intent, Skill: skill, Message: "操作过于频繁，请稍后再试。"}
+		}
+		if !r.guard.Breaker.Allow(agentName + "." + skill) {
+			sess.Pending = false
+			return RouteResult{Success: false, Agent: agentName, Intent: intent, Skill: skill, Message: "该服务暂时不可用，请稍后再试。"}
+		}
+	}
+
 	params := prepareParams(spec, sess.Slots, userID)
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
+	traceCtx, span := observability.Tracer().Start(callCtx, "a2a."+agentName+"."+skill)
+	defer span.End()
+	span.SetAttributes(
+		attribute.String("a2a.agent", agentName),
+		attribute.String("a2a.skill", skill),
+		attribute.Int64("a2a.userId", userID),
+		attribute.String("a2a.intent", intent),
+	)
+
 	start := nowMillis()
-	res := agent.HandleTask(callCtx, Task{Skill: skill, Parameters: params, Confirm: confirm})
+	res := agent.HandleTask(traceCtx, Task{Skill: skill, Parameters: params, Confirm: confirm})
+	if r.guard != nil {
+		if res.Success || res.NeedConfirm || len(res.MissingSlots) > 0 {
+			r.guard.Breaker.Success(agentName + "." + skill)
+		} else {
+			r.guard.Breaker.Failure(agentName + "." + skill)
+		}
+	}
 	if r.audit != nil {
 		r.audit.Record(AuditRecord{
 			ConversationID: sess.ID, UserID: userID, Agent: agentName, Skill: skill,

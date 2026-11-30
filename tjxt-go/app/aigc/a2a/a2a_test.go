@@ -61,7 +61,7 @@ func TestRouterMissingThenFill(t *testing.T) {
 	reg.Register("course", course, "http://localhost/a2a/agents/course")
 
 	cm := NewContextManager()
-	router := NewRouter(reg, NewIntentRecognizer(nil), NewSlotFiller(), cm, NewAudit(10))
+	router := NewRouter(reg, NewIntentRecognizer(nil), NewSlotFiller(), cm, NewAudit(10), NewGuard())
 
 	res := router.Route(context.Background(), "conv-1", "查课程详情", 1, false)
 	if len(res.Missing) != 1 || res.Missing[0] != "courseId" {
@@ -98,5 +98,27 @@ func TestIsConfirm(t *testing.T) {
 	}
 	if IsConfirm("不要") {
 		t.Fatal("不要 should not be confirm")
+	}
+}
+
+func TestIntentEval(t *testing.T) {
+	cases := map[string]string{
+		"推荐Go课程":   "course_query",
+		"查课程详情":    "course_detail",
+		"我的订单":     "order_query",
+		"我要买课程123": "order_create",
+		"学习进度":     "learning_progress",
+		"查题目":      "exam_query",
+		"有没有优惠券":   "coupon_query",
+		"发送短信":     "message_send",
+		"查角色":      "role_query",
+		"我的信息":     "user_info",
+		"搜索Go课程":   "search_course",
+		"你好":       "general_qa",
+	}
+	for q, want := range cases {
+		if got := ruleRecognize(q).Intent; got != want {
+			t.Errorf("%q => %s, want %s", q, got, want)
+		}
 	}
 }

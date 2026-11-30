@@ -116,6 +116,12 @@ func Chat(rt *Runtime) http.HandlerFunc {
 		if convId == "" {
 			convId = uuid.New().String()
 		}
+		if rt.Guard != nil {
+			if ok, reason := CheckInput(req.Question); !ok {
+				writeJSON(w, map[string]any{"answer": reason, "conversationId": convId})
+				return
+			}
+		}
 		userID := ctxdata.GetUserId(r.Context())
 
 		rt.Context.AddMessage(convId, "user", req.Question)
@@ -136,6 +142,8 @@ func Chat(rt *Runtime) http.HandlerFunc {
 		}
 
 		rt.Context.AddMessage(convId, "assistant", answer)
+		rt.remember(r.Context(), convId, req.Question, res)
+		rt.persist(convId, req.Question, answer)
 		writeJSON(w, map[string]any{
 			"answer":         answer,
 			"conversationId": convId,
@@ -153,9 +161,13 @@ func (rt *Runtime) generalAnswer(ctx context.Context, convId, question string) s
 	if rt.ChatModel == nil {
 		return "我是天机学堂智能助手，可以帮你查课程、订单、学习进度、优惠券等。"
 	}
-	msgs := []*schema.Message{schema.SystemMessage(
-		"你是天机学堂的AI助手“小天”，友好专业。可帮用户查询课程、订单、学习进度、考试题目、优惠券等；涉及下单/支付/短信等敏感操作需先确认。简洁中文回答。",
-	)}
+	system := "你是天机学堂的AI助手“小天”，友好专业。可帮用户查询课程、订单、学习进度、考试题目、优惠券等；涉及下单/支付/短信等敏感操作需先确认。简洁中文回答。"
+	if rt.Memory != nil {
+		if mem := rt.Memory.Recall(ctx, convId); mem != "" {
+			system += "\n【长期记忆】\n" + mem
+		}
+	}
+	msgs := []*schema.Message{schema.SystemMessage(system)}
 	for _, m := range rt.Context.Messages(convId, 6) {
 		role, _ := m["role"].(string)
 		content, _ := m["content"].(string)

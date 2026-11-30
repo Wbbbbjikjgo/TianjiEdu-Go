@@ -147,6 +147,11 @@ func main() {
 			Path:    "/a2a/session/:id",
 			Handler: a2a.SessionHandler(ctx.A2A),
 		},
+		{
+			Method:  http.MethodPost,
+			Path:    "/a2a/mcp",
+			Handler: a2a.MCPHandler(ctx.A2A),
+		},
 	})
 
 	fmt.Printf("AIGC服务启动在端口 %d (Eino + DashScope + Agent)\n", c.Port)

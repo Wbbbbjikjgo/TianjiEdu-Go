@@ -3,20 +3,20 @@ package svc
 import (
 	"context"
 
-	"tjxt/app/aigc/rpc/internal/config"
 	"tjxt/app/aigc/memory"
+	"tjxt/app/aigc/rpc/internal/config"
 
-	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino-ext/components/model/qwen"
+	"github.com/cloudwego/eino/components/model"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 type ServiceContext struct {
-	Config     config.Config
-	MongoDB    *mongo.Database
-	ChatModel  model.ToolCallingChatModel
-	RedisMem   *memory.RedisMemory
+	Config    config.Config
+	MongoDB   *mongo.Database
+	ChatModel model.ToolCallingChatModel
+	RedisMem  *memory.RedisMemory
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {

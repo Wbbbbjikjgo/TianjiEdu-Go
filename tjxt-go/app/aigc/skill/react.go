@@ -22,13 +22,13 @@ type EventCallback func(eventType string, data interface{})
 
 // PlanStep 子Agent生成的计划步骤
 type PlanStep struct {
-	Step     int                    `json:"step"`     // 步骤序号
-	Action   string                 `json:"action"`   // 动作: call_tool / call_mcp / read_skill / respond
-	Target   string                 `json:"target"`   // 目标: 工具名/skill名/mcp工具名
-	Params   map[string]interface{} `json:"params"`   // 工具调用参数（LLM根据inputSchema生成）
-	Reason   string                 `json:"reason"`   // 为什么这么做
-	Status   string                 `json:"status"`   // pending / running / done / failed
-	Result   string                 `json:"result"`   // 执行结果摘要
+	Step   int                    `json:"step"`   // 步骤序号
+	Action string                 `json:"action"` // 动作: call_tool / call_mcp / read_skill / respond
+	Target string                 `json:"target"` // 目标: 工具名/skill名/mcp工具名
+	Params map[string]interface{} `json:"params"` // 工具调用参数（LLM根据inputSchema生成）
+	Reason string                 `json:"reason"` // 为什么这么做
+	Status string                 `json:"status"` // pending / running / done / failed
+	Result string                 `json:"result"` // 执行结果摘要
 }
 
 // ReActResult ReAct执行最终结果

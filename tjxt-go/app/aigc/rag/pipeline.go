@@ -14,10 +14,10 @@ import (
 // Pipeline RAG检索增强生成管线
 // 完整流程：缓存检查 → Embedding → 向量检索 → 重排序 → 缓存写入
 type Pipeline struct {
-	embedder  *Embedder
-	store     *QdrantStore
-	cache     *Cache
-	reranker  *Reranker
+	embedder   *Embedder
+	store      *QdrantStore
+	cache      *Cache
+	reranker   *Reranker
 	searchTopK int
 	rerankTopN int
 }
@@ -42,7 +42,7 @@ func NewPipeline(embedder *Embedder, store *QdrantStore, cache *Cache, reranker 
 
 // QueryResult RAG查询结果
 type QueryResult struct {
-	Documents []Document `json:"documents"` // 检索到的文档块
+	Documents []Document `json:"documents"`  // 检索到的文档块
 	FromCache bool       `json:"from_cache"` // 是否来自缓存
 }
 

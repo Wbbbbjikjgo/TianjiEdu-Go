@@ -14,6 +14,7 @@ import (
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
+	"tjxt/common/rpcmeta"
 )
 
 var configFile = flag.String("f", "app/user/rpc/etc/user.yaml", "the config file")
@@ -30,6 +31,7 @@ func main() {
 		reflection.Register(grpcServer)
 	})
 
+	server.AddUnaryInterceptors(rpcmeta.UnaryServerInterceptor)
 	defer server.Stop()
 	fmt.Printf("User RPC服务启动在端口 %s\n", c.ListenOn)
 

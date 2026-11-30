@@ -10,17 +10,17 @@ import (
 
 // MCPServerConfig MCP服务器配置（标准格式，兼容Cline/Claude Desktop）
 type MCPServerConfig struct {
-	Command string            `json:"command"`           // 启动命令: npx / docker / node
-	Args    []string          `json:"args"`              // 命令参数
-	Env     map[string]string `json:"env,omitempty"`     // 环境变量
+	Command string            `json:"command"`       // 启动命令: npx / docker / node
+	Args    []string          `json:"args"`          // 命令参数
+	Env     map[string]string `json:"env,omitempty"` // 环境变量
 }
 
 // MCPServer 已连接的MCP服务器信息
 type MCPServer struct {
-	Name    string        `json:"name"`
-	Config  MCPServerConfig `json:"config"`
-	Status  string        `json:"status"` // running / stopped / error
-	Tools   []MCPToolInfo `json:"tools"`
+	Name   string          `json:"name"`
+	Config MCPServerConfig `json:"config"`
+	Status string          `json:"status"` // running / stopped / error
+	Tools  []MCPToolInfo   `json:"tools"`
 }
 
 // MCPRegistry MCP服务器注册表（动态管理外部工具服务器）
@@ -221,6 +221,6 @@ type ToolDescription struct {
 	Server      string                 `json:"server"`
 	Name        string                 `json:"name"`
 	Description string                 `json:"description"`
-	Type        string                 `json:"type"` // internal / mcp
+	Type        string                 `json:"type"`                  // internal / mcp
 	InputSchema map[string]interface{} `json:"inputSchema,omitempty"` // MCP工具的参数schema
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
+	"tjxt/common/rpcmeta"
 )
 
 var configFile = flag.String("f", "app/trade/rpc/etc/trade.yaml", "the config file")
@@ -29,6 +30,7 @@ func main() {
 		pb.RegisterTradeServiceServer(grpcServer, logic.NewTradeServiceServer(ctx))
 		reflection.Register(grpcServer)
 	})
+	server.AddUnaryInterceptors(rpcmeta.UnaryServerInterceptor)
 	defer server.Stop()
 
 	fmt.Printf("Trade RPC服务启动在端口 %s\n", c.ListenOn)
