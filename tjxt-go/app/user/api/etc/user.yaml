@@ -17,6 +17,10 @@ Redis:
 
 UserRpc:
   Target: localhost:9082
+TradeRpc:
+  Target: localhost:9087
+CourseRpc:
+  Target: localhost:9083
 
 Log:
   Mode: console

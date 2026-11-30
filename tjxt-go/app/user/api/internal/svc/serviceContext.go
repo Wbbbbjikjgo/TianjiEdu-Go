@@ -2,6 +2,8 @@ package svc
 
 import (
 	"tjxt/app/user/api/internal/config"
+	pbCourse "tjxt/rpc/course"
+	pbTrade "tjxt/rpc/trade"
 	pb "tjxt/rpc/user"
 
 	"github.com/zeromicro/go-zero/core/logx"
@@ -11,9 +13,11 @@ import (
 )
 
 type ServiceContext struct {
-	Config  config.Config
-	DB      *gorm.DB
-	UserRpc pb.UserServiceClient
+	Config    config.Config
+	DB        *gorm.DB
+	UserRpc   pb.UserServiceClient
+	TradeRpc  pbTrade.TradeServiceClient
+	CourseRpc pbCourse.CourseServiceClient
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
@@ -27,18 +31,31 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		DB:     db,
 	}
 
-	// 连接 user-rpc，后续 handler 通过 ctx.UserRpc 调用远程 gRPC 方法
 	if c.UserRpc.Target != "" {
-		client, err := zrpc.NewClient(zrpc.RpcClientConf{
-			Target:   c.UserRpc.Target,
-			NonBlock: true,
-		})
-		if err != nil {
+		if client, err := newRpcClient(c.UserRpc.Target); err != nil {
 			logx.Errorf("连接 User RPC 失败: %v", err)
 		} else {
 			ctx.UserRpc = pb.NewUserServiceClient(client.Conn())
 		}
 	}
+	if c.TradeRpc.Target != "" {
+		if client, err := newRpcClient(c.TradeRpc.Target); err != nil {
+			logx.Errorf("连接 Trade RPC 失败: %v", err)
+		} else {
+			ctx.TradeRpc = pbTrade.NewTradeServiceClient(client.Conn())
+		}
+	}
+	if c.CourseRpc.Target != "" {
+		if client, err := newRpcClient(c.CourseRpc.Target); err != nil {
+			logx.Errorf("连接 Course RPC 失败: %v", err)
+		} else {
+			ctx.CourseRpc = pbCourse.NewCourseServiceClient(client.Conn())
+		}
+	}
 
 	return ctx
+}
+
+func newRpcClient(target string) (zrpc.Client, error) {
+	return zrpc.NewClient(zrpc.RpcClientConf{Target: target, NonBlock: true})
 }

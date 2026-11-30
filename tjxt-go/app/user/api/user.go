@@ -42,6 +42,16 @@ func main() {
 			Path:    "/users/:id",
 			Handler: handler.NewQueryUserHandler(ctx).QueryUser,
 		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/students/page",
+			Handler: handler.StudentPage(ctx),
+		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/teachers/page",
+			Handler: handler.TeacherPage(ctx),
+		},
 	})
 
 	fmt.Printf("User API服务启动在端口 %d\n", c.Port)
