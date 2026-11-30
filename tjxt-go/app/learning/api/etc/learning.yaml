@@ -18,6 +18,9 @@ UserRpc:
   Target: localhost:9082
 RemarkRpc:
   Target: localhost:9089
+Aigc:
+  Target: localhost:9094
+  UserId: 9999
 
 Nacos:
   Host: localhost

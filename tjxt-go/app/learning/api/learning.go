@@ -9,6 +9,7 @@ import (
 	"tjxt/common/core/response"
 	"tjxt/common/middleware"
 	"tjxt/pkg/nacos"
+	pbAigc "tjxt/rpc/aigc"
 	pbCourse "tjxt/rpc/course"
 	pbRemark "tjxt/rpc/remark"
 	pbUser "tjxt/rpc/user"
@@ -40,6 +41,11 @@ type Config struct {
 	}
 	RemarkRpc struct {
 		Target string
+	}
+	// 问答自动回答通过 Aigc RPC
+	Aigc struct {
+		Target string
+		UserId int64 `json:",default=9999"`
 	}
 }
 
@@ -81,7 +87,19 @@ func main() {
 		}
 	}
 
-	deps := &handler.Deps{DB: db, CourseRpc: courseRpc, UserRpc: userRpc, RemarkRpc: remarkRpc}
+	var aigcRpc pbAigc.AigcServiceClient
+	if c.Aigc.Target != "" {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.Aigc.Target, NonBlock: true}); err != nil {
+			logx.Errorf("连接 Aigc RPC 失败: %v", err)
+		} else {
+			aigcRpc = pbAigc.NewAigcServiceClient(cli.Conn())
+		}
+	}
+
+	deps := &handler.Deps{
+		DB: db, CourseRpc: courseRpc, UserRpc: userRpc, RemarkRpc: remarkRpc,
+		AigcRpc: aigcRpc, AiUserId: c.Aigc.UserId,
+	}
 
 	server := rest.MustNewServer(c.RestConf)
 	server.Use(middleware.UserInfo)
@@ -112,7 +130,7 @@ func main() {
 		{Method: http.MethodPost, Path: "/sign-records", Handler: handler.Sign(db)},
 		{Method: http.MethodGet, Path: "/sign-records", Handler: handler.QuerySign(db)},
 		// ===== 互动问答 =====
-		{Method: http.MethodPost, Path: "/questions", Handler: handler.InteractionQuestionCreate(db)},
+		{Method: http.MethodPost, Path: "/questions", Handler: handler.InteractionQuestionCreate(deps)},
 		{Method: http.MethodGet, Path: "/questions/page", Handler: handler.InteractionQuestionPage(deps)},
 		{Method: http.MethodGet, Path: "/questions/:id", Handler: handler.InteractionQuestionDetail(deps)},
 		{Method: http.MethodPost, Path: "/replies", Handler: handler.InteractionReplyCreate(db)},

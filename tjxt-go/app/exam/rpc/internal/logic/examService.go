@@ -6,6 +6,7 @@ import (
 	"tjxt/app/exam/rpc/internal/model"
 	"tjxt/app/exam/rpc/internal/svc"
 	pb "tjxt/rpc/exam"
+	pbUser "tjxt/rpc/user"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -80,30 +81,49 @@ func (l *ExamServiceServer) QueryQuestionScoresByBizIds(ctx context.Context, in 
 // QueryQuestionByIds 根据ID查询题目列表
 func (l *ExamServiceServer) QueryQuestionByIds(ctx context.Context, in *pb.QuestionIdsReq) (*pb.QuestionListResp, error) {
 	type row struct {
-		ID     int64  `gorm:"column:id"`
-		Name   string `gorm:"column:name"`
-		Score  int32  `gorm:"column:score"`
-		Type   int32  `gorm:"column:type"`
-		Answer string `gorm:"column:answer"`
+		ID      int64  `gorm:"column:id"`
+		Name    string `gorm:"column:name"`
+		Score   int32  `gorm:"column:score"`
+		Type    int32  `gorm:"column:type"`
+		Answer  string `gorm:"column:answer"`
+		Creater int64  `gorm:"column:creater"`
 	}
 
 	var rows []row
 	if err := l.svcCtx.DB.Table("question q").
-		Select("q.id, q.name, q.score, q.type, COALESCE(qd.answer, '') AS answer").
+		Select("q.id, q.name, q.score, q.type, COALESCE(qd.answer, '') AS answer, q.creater").
 		Joins("LEFT JOIN question_detail qd ON qd.id = q.id").
 		Where("q.id IN ?", in.Ids).
 		Scan(&rows).Error; err != nil {
 		return nil, status.Error(codes.Internal, "查询题目失败: "+err.Error())
 	}
 
+	// 出题人姓名（User RPC）
+	createrIds := make([]int64, 0, len(rows))
+	for _, r := range rows {
+		if r.Creater > 0 {
+			createrIds = append(createrIds, r.Creater)
+		}
+	}
+	nameMap := make(map[int64]string)
+	if l.svcCtx.UserRpc != nil && len(createrIds) > 0 {
+		if resp, err := l.svcCtx.UserRpc.QueryUserByIds(ctx, &pbUser.UserIdsReq{Ids: createrIds}); err == nil {
+			for _, u := range resp.Users {
+				nameMap[u.Id] = u.Username
+			}
+		}
+	}
+
 	resp := &pb.QuestionListResp{Items: make([]*pb.QuestionResp, 0, len(rows))}
 	for _, r := range rows {
 		resp.Items = append(resp.Items, &pb.QuestionResp{
-			Id:     r.ID,
-			Name:   r.Name,
-			Score:  r.Score,
-			Type:   r.Type,
-			Answer: r.Answer,
+			Id:          r.ID,
+			Name:        r.Name,
+			Score:       r.Score,
+			Type:        r.Type,
+			Answer:      r.Answer,
+			Creater:     r.Creater,
+			CreaterName: nameMap[r.Creater],
 		})
 	}
 	return resp, nil

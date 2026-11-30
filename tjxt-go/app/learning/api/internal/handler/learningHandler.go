@@ -2,12 +2,14 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
 	"tjxt/common/core/ctxdata"
 	"tjxt/common/core/response"
+	pbAigc "tjxt/rpc/aigc"
 	pbCourse "tjxt/rpc/course"
 	pbRemark "tjxt/rpc/remark"
 	pbUser "tjxt/rpc/user"
@@ -471,8 +473,8 @@ func QuerySign(db *gorm.DB) http.HandlerFunc {
 
 // ========== 互动问答 ==========
 
-// InteractionQuestionCreate 提问
-func InteractionQuestionCreate(db *gorm.DB) http.HandlerFunc {
+// InteractionQuestionCreate 提问（对齐 Java：创建后通过 Aigc RPC 自动回答）
+func InteractionQuestionCreate(deps *Deps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var q InteractionQuestion
 		if err := httpx.Parse(r, &q); err != nil {
@@ -480,10 +482,33 @@ func InteractionQuestionCreate(db *gorm.DB) http.HandlerFunc {
 			return
 		}
 		q.UserID = currentUserId(r)
-		if err := db.Create(&q).Error; err != nil {
+		if err := deps.DB.Create(&q).Error; err != nil {
 			response.Fail(w, r, "提问失败")
 			return
 		}
+
+		// AI 自动回答（失败不影响提问）
+		if deps.AigcRpc != nil {
+			prompt := fmt.Sprintf("这是一个学生提出的问题，请以专业的角度进行回答，不要随意编造。\n标题：%s \n描述：%s \n", q.Title, q.Description)
+			resp, err := deps.AigcRpc.ChatText(r.Context(), &pbAigc.ChatReq{Question: prompt, UserId: q.UserID})
+			if err == nil && resp.Answer != "" {
+				aiUserId := deps.AiUserId
+				if aiUserId == 0 {
+					aiUserId = 9999
+				}
+				reply := InteractionReply{
+					QuestionID: q.ID,
+					UserID:     aiUserId,
+					Content:    resp.Answer,
+					Hidden:     0,
+					Anonymity:  0,
+				}
+				if err := deps.DB.Create(&reply).Error; err == nil {
+					deps.DB.Model(&InteractionQuestion{}).Where("id = ?", q.ID).UpdateColumn("answer_times", gorm.Expr("answer_times + 1"))
+				}
+			}
+		}
+
 		response.OkWithData(w, r, map[string]int64{"id": q.ID})
 	}
 }
@@ -630,6 +655,8 @@ type Deps struct {
 	CourseRpc pbCourse.CourseServiceClient
 	UserRpc   pbUser.UserServiceClient
 	RemarkRpc pbRemark.RemarkServiceClient
+	AigcRpc   pbAigc.AigcServiceClient
+	AiUserId  int64
 }
 
 func dedupIds(ids []int64) []int64 {

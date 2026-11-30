@@ -49,11 +49,13 @@ message QuestionIdsReq {
 }
 
 message QuestionResp {
-  int64  id     = 1;
-  string name   = 2;
-  int32  score  = 3;
-  int32  type   = 4;
-  string answer = 5;
+  int64  id           = 1;
+  string name         = 2;
+  int32  score        = 3;
+  int32  type         = 4;
+  string answer       = 5;
+  int64  creater      = 6; // 出题人（User RPC）
+  string creater_name = 7; // 出题人姓名（User RPC）
 }
 
 message QuestionListResp {
