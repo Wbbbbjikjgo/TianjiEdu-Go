@@ -2,6 +2,7 @@ package svc
 
 import (
 	"tjxt/app/user/api/internal/config"
+	pbAuth "tjxt/rpc/auth"
 	pbCourse "tjxt/rpc/course"
 	pbTrade "tjxt/rpc/trade"
 	pb "tjxt/rpc/user"
@@ -18,6 +19,7 @@ type ServiceContext struct {
 	UserRpc   pb.UserServiceClient
 	TradeRpc  pbTrade.TradeServiceClient
 	CourseRpc pbCourse.CourseServiceClient
+	AuthRpc   pbAuth.AuthServiceClient
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
@@ -50,6 +52,13 @@ func NewServiceContext(c config.Config) *ServiceContext {
 			logx.Errorf("连接 Course RPC 失败: %v", err)
 		} else {
 			ctx.CourseRpc = pbCourse.NewCourseServiceClient(client.Conn())
+		}
+	}
+	if c.AuthRpc.Target != "" {
+		if client, err := newRpcClient(c.AuthRpc.Target); err != nil {
+			logx.Errorf("连接 Auth RPC 失败: %v", err)
+		} else {
+			ctx.AuthRpc = pbAuth.NewAuthServiceClient(client.Conn())
 		}
 	}
 

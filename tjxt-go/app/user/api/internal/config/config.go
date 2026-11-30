@@ -30,4 +30,8 @@ type Config struct {
 	CourseRpc struct {
 		Target string
 	}
+	// 员工角色名通过 Auth RPC 获取
+	AuthRpc struct {
+		Target string
+	}
 }

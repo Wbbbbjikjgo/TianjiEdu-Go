@@ -3,9 +3,11 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"time"
 
 	"tjxt/app/user/api/internal/svc"
 	"tjxt/common/core/response"
+	pbAuth "tjxt/rpc/auth"
 	pbCourse "tjxt/rpc/course"
 	pbTrade "tjxt/rpc/trade"
 	pb "tjxt/rpc/user"
@@ -243,6 +245,52 @@ func TeacherPage(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			items = append(items, map[string]interface{}{
 				"id": t.ID, "name": t.Name, "icon": t.Icon, "job": t.Job, "intro": t.Intro,
 				"courseNum": courseNumMap[t.ID], "subNum": subNumMap[t.ID],
+			})
+		}
+		pages := (total + int64(pageSize) - 1) / int64(pageSize)
+		response.OkPage(w, r, total, pages, items)
+	}
+}
+
+// StaffPage 员工分页，补充角色名（Auth RPC listAllRoles）
+func StaffPage(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		page, pageSize := pageParams(r)
+		type S struct {
+			ID         int64     `gorm:"column:id" json:"id"`
+			Name       string    `gorm:"column:name" json:"name"`
+			Icon       string    `gorm:"column:icon" json:"icon"`
+			Job        string    `gorm:"column:job" json:"job"`
+			RoleID     *int64    `gorm:"column:role_id" json:"roleId"`
+			CreateTime time.Time `gorm:"column:create_time" json:"createTime"`
+		}
+		query := svcCtx.DB.Table("user_detail").Where("type = 1")
+		if name := r.URL.Query().Get("name"); name != "" {
+			query = query.Where("name LIKE ?", "%"+name+"%")
+		}
+		var total int64
+		query.Count(&total)
+		var staffs []S
+		query.Offset((page - 1) * pageSize).Limit(pageSize).Order("id DESC").Find(&staffs)
+
+		roleNames := make(map[int64]string)
+		if svcCtx.AuthRpc != nil {
+			if resp, err := svcCtx.AuthRpc.ListAllRoles(r.Context(), &pbAuth.Empty{}); err == nil {
+				for _, role := range resp.Roles {
+					roleNames[role.Id] = role.Name
+				}
+			}
+		}
+
+		items := make([]map[string]interface{}, 0, len(staffs))
+		for _, s := range staffs {
+			var roleId int64
+			if s.RoleID != nil {
+				roleId = *s.RoleID
+			}
+			items = append(items, map[string]interface{}{
+				"id": s.ID, "name": s.Name, "icon": s.Icon, "job": s.Job,
+				"roleId": roleId, "roleName": roleNames[roleId], "createTime": s.CreateTime,
 			})
 		}
 		pages := (total + int64(pageSize) - 1) / int64(pageSize)

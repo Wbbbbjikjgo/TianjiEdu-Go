@@ -52,6 +52,11 @@ func main() {
 			Path:    "/teachers/page",
 			Handler: handler.TeacherPage(ctx),
 		},
+		{
+			Method:  http.MethodGet,
+			Path:    "/staffs/page",
+			Handler: handler.StaffPage(ctx),
+		},
 	})
 
 	fmt.Printf("User API服务启动在端口 %d\n", c.Port)

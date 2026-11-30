@@ -21,6 +21,8 @@ TradeRpc:
   Target: localhost:9087
 CourseRpc:
   Target: localhost:9083
+AuthRpc:
+  Target: localhost:9095
 
 Log:
   Mode: console
