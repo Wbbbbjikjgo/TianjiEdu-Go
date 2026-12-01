@@ -3,6 +3,7 @@ package a2a
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -595,4 +596,17 @@ func pInt64List(p map[string]any, key string) []int64 {
 		return allNums(v)
 	}
 	return nil
+}
+
+var reAllNums = regexp.MustCompile(`\d+`)
+
+func allNums(text string) []int64 {
+	raw := reAllNums.FindAllString(text, -1)
+	out := make([]int64, 0, len(raw))
+	for _, s := range raw {
+		if v, err := strconv.ParseInt(s, 10, 64); err == nil {
+			out = append(out, v)
+		}
+	}
+	return out
 }

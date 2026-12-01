@@ -53,15 +53,3 @@ type TaskResult struct {
 
 // Handler 技能执行函数
 type Handler func(ctx context.Context, params map[string]any) (any, error)
-
-// Session 会话上下文（多轮补槽用）
-type Session struct {
-	ID       string           `json:"id"`
-	Intent   string           `json:"intent"`
-	Agent    string           `json:"agent"`
-	Skill    string           `json:"skill"`
-	Slots    map[string]any   `json:"slots"`
-	Missing  []string         `json:"missing"`
-	Pending  bool             `json:"pending"`
-	Messages []map[string]any `json:"messages"`
-}

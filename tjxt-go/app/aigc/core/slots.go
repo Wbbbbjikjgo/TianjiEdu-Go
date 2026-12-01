@@ -1,4 +1,4 @@
-package a2a
+package core
 
 import (
 	"regexp"
@@ -74,7 +74,6 @@ func (f *SlotFiller) Fill(text string) map[string]any {
 		}
 	}
 
-	// 技术关键词
 	lower := strings.ToLower(text)
 	for _, kw := range techKeywords {
 		if strings.Contains(lower, strings.ToLower(kw)) {
@@ -82,7 +81,6 @@ func (f *SlotFiller) Fill(text string) map[string]any {
 			break
 		}
 	}
-	// 结构化关键词（搜索/推荐 XXX）
 	if _, ok := slots["keyword"]; !ok {
 		if m := reKeyword.FindStringSubmatch(text); len(m) == 2 {
 			kw := strings.TrimSpace(m[1])
@@ -93,13 +91,11 @@ func (f *SlotFiller) Fill(text string) map[string]any {
 			}
 		}
 	}
-	// 多个课程ID
 	if nums := allNums(text); len(nums) >= 2 && strings.Contains(text, "课程") {
 		slots["courseIds"] = nums
-	} else if _, ok := slots["courseId"]; ok {
-		slots["courseIds"] = []int64{slots["courseId"].(int64)}
+	} else if v, ok := slots["courseId"]; ok {
+		slots["courseIds"] = []int64{v.(int64)}
 	}
-	// 题目标题/ID
 	if strings.Contains(text, "题目") || strings.Contains(text, "试题") {
 		slots["questionIds"] = allNums(text)
 	}

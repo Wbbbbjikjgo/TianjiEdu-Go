@@ -1,4 +1,4 @@
-package a2a
+package core
 
 import (
 	"context"
@@ -10,6 +10,18 @@ import (
 )
 
 const sessionKeyPrefix = "tianji:a2a:session:"
+
+// Session 会话上下文（多轮补槽用）
+type Session struct {
+	ID       string           `json:"id"`
+	Intent   string           `json:"intent"`
+	Agent    string           `json:"agent"`
+	Skill    string           `json:"skill"`
+	Slots    map[string]any   `json:"slots"`
+	Missing  []string         `json:"missing"`
+	Pending  bool             `json:"pending"`
+	Messages []map[string]any `json:"messages"`
+}
 
 // ContextManager 会话上下文管理（内存 + 可选 Redis 持久化）
 type ContextManager struct {
@@ -23,7 +35,6 @@ func NewContextManager() *ContextManager {
 	return &ContextManager{sessions: make(map[string]*Session), ttl: 30 * time.Minute}
 }
 
-// NewRedisContextManager 使用 Redis 持久化会话（多轮补槽可跨重启）
 func NewRedisContextManager(rdb *redis.Client, ttl time.Duration) *ContextManager {
 	if ttl <= 0 {
 		ttl = 30 * time.Minute
@@ -72,7 +83,6 @@ func (c *ContextManager) Get(id string) (*Session, bool) {
 	return s, ok
 }
 
-// Save 持久化会话（Router 修改槽位/状态后调用）
 func (c *ContextManager) Save(s *Session) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

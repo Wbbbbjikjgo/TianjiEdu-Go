@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"tjxt/app/aigc/a2a"
+	"tjxt/app/aigc/core"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -41,9 +41,9 @@ type Result struct {
 // MainAgent 主 Agent：意图识别 → 发现远程 Agent → A2A 调用（对齐完整 A2A 编排）
 type MainAgent struct {
 	chatModel model.ToolCallingChatModel
-	intent    *a2a.IntentRecognizer
-	slots     *a2a.SlotFiller
-	ctxmgr    *a2a.ContextManager
+	intent    *core.IntentRecognizer
+	slots     *core.SlotFiller
+	ctxmgr    *core.ContextManager
 	dir       *Directory
 	// Persist 可选：将对话持久化（如写入 MongoDB）
 	Persist func(convId, question, answer string)
@@ -55,9 +55,9 @@ func (m *MainAgent) Reset(convId string) { m.ctxmgr.Reset(convId) }
 func NewMainAgent(chatModel model.ToolCallingChatModel, dir *Directory) *MainAgent {
 	return &MainAgent{
 		chatModel: chatModel,
-		intent:    a2a.NewIntentRecognizer(chatModel),
-		slots:     a2a.NewSlotFiller(),
-		ctxmgr:    a2a.NewContextManager(),
+		intent:    core.NewIntentRecognizer(chatModel),
+		slots:     core.NewSlotFiller(),
+		ctxmgr:    core.NewContextManager(),
 		dir:       dir,
 	}
 }

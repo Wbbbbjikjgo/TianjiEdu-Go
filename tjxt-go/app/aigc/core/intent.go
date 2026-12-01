@@ -1,4 +1,4 @@
-package a2a
+package core
 
 import (
 	"context"
@@ -55,7 +55,6 @@ func (r *IntentRecognizer) Recognize(ctx context.Context, text string) IntentRes
 			res = llmRes
 		}
 	}
-	// 平台/售后/活动/规则等知识库问题优先走 RAG
 	if res.Intent == "general_qa" && isKnowledgeQuery(text) {
 		res.Intent = "knowledge_query"
 		if res.Confidence < 0.75 {
@@ -63,32 +62,6 @@ func (r *IntentRecognizer) Recognize(ctx context.Context, text string) IntentRes
 		}
 	}
 	return res
-}
-
-var knowledgeKeywords = []string{
-	"退款", "退课", "售后", "发票", "换课", "下架", "转让",
-	"注册", "登录", "密码", "验证码", "注销", "换绑", "账号被盗",
-	"支付失败", "扣款", "掉单", "支付方式", "支付宝", "微信支付",
-	"天机学堂是什么", "平台介绍", "靠谱", "资质", "合作院校", "合作企业",
-	"讲师", "师资", "学员规模", "课程数量", "区别", "竞品",
-	"企业文化", "使命", "愿景", "价值观", "奖项", "荣誉",
-	"领券", "满减", "秒杀", "拼团", "活动", "VIP", "会员", "积分", "签到", "邀请好友",
-	"考试", "结业", "认证", "补考", "证书", "成绩",
-	"无法播放", "卡顿", "闪退", "崩溃", "进度不同步", "网络异常",
-	"联系客服", "客服", "投诉", "反馈",
-	"版权", "隐私", "个人信息", "数据安全",
-	"企业培训", "团购", "企业账号", "定制",
-	"社区", "论坛", "问答", "讨论",
-}
-
-func isKnowledgeQuery(text string) bool {
-	lower := strings.ToLower(text)
-	for _, kw := range knowledgeKeywords {
-		if strings.Contains(lower, strings.ToLower(kw)) {
-			return true
-		}
-	}
-	return false
 }
 
 func (r *IntentRecognizer) recognizeLLM(ctx context.Context, text string) (IntentResult, bool) {
@@ -174,4 +147,30 @@ func ruleRecognize(text string) IntentResult {
 		res.Confidence = 0.5
 	}
 	return res
+}
+
+var knowledgeKeywords = []string{
+	"退款", "退课", "售后", "发票", "换课", "下架", "转让",
+	"注册", "登录", "密码", "验证码", "注销", "换绑", "账号被盗",
+	"支付失败", "扣款", "掉单", "支付方式", "支付宝", "微信支付",
+	"天机学堂是什么", "平台介绍", "靠谱", "资质", "合作院校", "合作企业",
+	"讲师", "师资", "学员规模", "课程数量", "区别", "竞品",
+	"企业文化", "使命", "愿景", "价值观", "奖项", "荣誉",
+	"领券", "满减", "秒杀", "拼团", "活动", "VIP", "会员", "积分", "签到", "邀请好友",
+	"考试", "结业", "认证", "补考", "证书", "成绩",
+	"无法播放", "卡顿", "闪退", "崩溃", "进度不同步", "网络异常",
+	"联系客服", "客服", "投诉", "反馈",
+	"版权", "隐私", "个人信息", "数据安全",
+	"企业培训", "团购", "企业账号", "定制",
+	"社区", "论坛", "问答", "讨论",
+}
+
+func isKnowledgeQuery(text string) bool {
+	lower := strings.ToLower(text)
+	for _, kw := range knowledgeKeywords {
+		if strings.Contains(lower, strings.ToLower(kw)) {
+			return true
+		}
+	}
+	return false
 }
