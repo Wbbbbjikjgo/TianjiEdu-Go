@@ -9,6 +9,7 @@ import (
 	"tjxt/app/aigc/a2a"
 	"tjxt/app/aigc/agents"
 	"tjxt/app/aigc/api/internal/config"
+	"tjxt/app/aigc/core"
 	"tjxt/app/aigc/memory"
 	"tjxt/app/aigc/orchestrator"
 	"tjxt/app/aigc/rag"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/cloudwego/eino-ext/components/model/qwen"
 	"github.com/cloudwego/eino/components/model"
+	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/zrpc"
 	"go.mongodb.org/mongo-driver/bson"
@@ -66,7 +68,19 @@ type ServiceContext struct {
 	RAGPipeline *rag.Pipeline
 }
 
+// Options 启动模式：
+//   - 默认：本进程启动注册中心 + 所有模块 Agent + 主 Agent
+//   - StandaloneAgent 非空：本进程只启动该模块 Agent（供 agentd 独立进程使用）
+type Options struct {
+	StandaloneAgent string
+	StandalonePort  int
+}
+
 func NewServiceContext(c config.Config) *ServiceContext {
+	return NewServiceContextWithOptions(c, Options{})
+}
+
+func NewServiceContextWithOptions(c config.Config, opt Options) *ServiceContext {
 	_, _ = observability.InitTracer("aigc-api")
 	// 初始化 MongoDB
 	mongoClient, err := mongo.Connect(context.Background(), options.Client().ApplyURI(c.MongoDB.URI))
@@ -178,6 +192,11 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		Addr:     c.Redis.Host,
 		Password: c.Redis.Pass,
 	})
+	// 会话上下文用 Redis 持久化（进程重启不丢 pending/多轮状态）
+	rdb := redis.NewClient(&redis.Options{Addr: c.Redis.Host, Password: c.Redis.Pass})
+	if err := rdb.Ping(context.Background()).Err(); err != nil {
+		logx.Errorf("Redis 不可用，会话上下文将仅保存在内存: %v", err)
+	}
 
 	// ===== 初始化 Skill + MCP + Tool 系统 =====
 	mcpEndpoints := map[string]string{}
@@ -226,21 +245,47 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		}, opts)
 	}
 
-	// ===== 启动真实 A2A：注册中心 + 每模块一个 HTTP Agent + 主 Agent 编排 =====
+	// ===== A2A 基础参数 =====
 	a2aHost := c.A2A.Host
 	if a2aHost == "" {
 		a2aHost = "127.0.0.1"
 	}
 	registryURL := fmt.Sprintf("http://%s:%d", a2aHost, c.A2A.RegistryPort)
-	regServer := registry.NewServer(90 * time.Second)
-	regServer.Start(fmt.Sprintf("%s:%d", a2aHost, c.A2A.RegistryPort))
 	heartbeat := time.Duration(c.A2A.Heartbeat) * time.Second
 	if heartbeat <= 0 {
 		heartbeat = 30 * time.Second
 	}
-	_, agentURLs := agents.StartAll(runtime, chatModel, a2aHost, registryURL, c.A2A.AgentBasePort, heartbeat)
+
+	// ===== 独立 Agent 进程模式（agentd）：只启动一个模块 Agent，不启动注册中心/主编排 =====
+	if opt.StandaloneAgent != "" {
+		port := opt.StandalonePort
+		if port <= 0 {
+			port = c.A2A.AgentBasePort
+		}
+		if _, _, ok := agents.StartOne(runtime, chatModel, opt.StandaloneAgent, a2aHost, port, registryURL, heartbeat); !ok {
+			panic("未知 Agent: " + opt.StandaloneAgent)
+		}
+		logx.Infof("独立 Agent [%s] 启动在 %s:%d（注册中心 %s）", opt.StandaloneAgent, a2aHost, port, registryURL)
+		return &ServiceContext{
+			Config: c, MongoDB: db, DB: gormDB, ChatModel: chatModel, RedisMem: redisMem,
+			SearchRpc: searchRpc, CourseRpc: courseRpc, TradeRpc: tradeRpc, UserRpc: userRpc,
+			LearningRpc: learningRpc, ExamRpc: examRpc, PromotionRpc: promotionRpc, RemarkRpc: remarkRpc,
+			MessageRpc: messageRpc, AuthRpc: authRpc, A2A: runtime, RAGPipeline: ragPipeline,
+		}
+	}
+
+	// ===== 启动真实 A2A：注册中心 + 每模块一个 HTTP Agent + 主 Agent 编排 =====
+	regServer := registry.NewServer(90 * time.Second)
+	regServer.Start(fmt.Sprintf("%s:%d", a2aHost, c.A2A.RegistryPort))
+	var agentURLs map[string]string
+	if c.A2A.StartLocalAgents {
+		_, agentURLs = agents.StartAll(runtime, chatModel, a2aHost, registryURL, c.A2A.AgentBasePort, heartbeat)
+	} else {
+		// Agent 由独立 agentd 进程提供，静态回退为空，完全依赖注册中心发现
+		agentURLs = map[string]string{}
+	}
 	directory := orchestrator.NewDirectory(registryURL, agentURLs)
-	mainAgent := orchestrator.NewMainAgent(chatModel, directory)
+	mainAgent := orchestrator.NewMainAgent(chatModel, directory, core.NewRedisContextManager(rdb, 30*time.Minute))
 	mainAgent.Persist = persistFn
 
 	// ===== 将每个 Agent 名片注册到 Nacos（可选的服务发现） =====

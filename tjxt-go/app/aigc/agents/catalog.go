@@ -32,32 +32,45 @@ func StartAll(runtime *a2a.Runtime, chatModel model.ToolCallingChatModel, host, 
 	urls := make(map[string]string, len(names))
 
 	for i, key := range names {
-		mcpServer := servers[key]
-		client := core.NewInProcessMCPClient(mcpServer)
-
 		port := basePort + i
-		addr := fmt.Sprintf("%s:%d", host, port)
-		url := fmt.Sprintf("http://%s:%d", host, port)
-
-		card := buildCard(key, mcpServer, url)
-		systemPrompt := fmt.Sprintf("你是天机学堂的「%s」。请通过可用的 MCP 工具获取真实数据后用简洁中文回答，不要编造；缺少信息时向用户询问。", mcpServer.Description())
-		executor := NewExecutor(client, chatModel, systemPrompt)
-		server := NewServer(card, executor, addr)
-		server.Start()
-
-		reporter := registry.NewReporter(registryURL, registry.Registration{
-			Name:        key,
-			URL:         url,
-			Description: card.Description,
-			Skills:      toRegistrySkills(card.Skills),
-			Interval:    int(heartbeat / time.Second),
-		}, heartbeat)
-		reporter.Start()
-
-		started = append(started, &Started{Server: server, Reporter: reporter})
-		urls[key] = url
+		started = append(started, startOne(servers[key], key, chatModel, host, port, registryURL, heartbeat))
+		urls[key] = fmt.Sprintf("http://%s:%d", host, port)
 	}
 	return started, urls
+}
+
+// StartOne 在独立进程中只启动一个模块 Agent（供 agentd 使用）
+func StartOne(runtime *a2a.Runtime, chatModel model.ToolCallingChatModel, name, host string, port int, registryURL string, heartbeat time.Duration) (*Started, string, bool) {
+	servers := mcp_servers.BuildModuleServers(runtime)
+	srv, ok := servers[name]
+	if !ok {
+		return nil, "", false
+	}
+	st := startOne(srv, name, chatModel, host, port, registryURL, heartbeat)
+	return st, fmt.Sprintf("http://%s:%d", host, port), true
+}
+
+func startOne(mcpServer *mcp_servers.Server, key string, chatModel model.ToolCallingChatModel, host string, port int, registryURL string, heartbeat time.Duration) *Started {
+	client := core.NewInProcessMCPClient(mcpServer)
+	addr := fmt.Sprintf("%s:%d", host, port)
+	url := fmt.Sprintf("http://%s:%d", host, port)
+
+	card := buildCard(key, mcpServer, url)
+	systemPrompt := fmt.Sprintf("你是天机学堂的「%s」。请通过可用的 MCP 工具获取真实数据后用简洁中文回答，不要编造；缺少信息时向用户询问。", mcpServer.Description())
+	executor := NewExecutor(client, chatModel, systemPrompt)
+	server := NewServer(card, executor, addr)
+	server.Start()
+
+	reporter := registry.NewReporter(registryURL, registry.Registration{
+		Name:        key,
+		URL:         url,
+		Description: card.Description,
+		Skills:      toRegistrySkills(card.Skills),
+		Interval:    int(heartbeat / time.Second),
+	}, heartbeat)
+	reporter.Start()
+
+	return &Started{Server: server, Reporter: reporter}
 }
 
 func buildCard(key string, srv *mcp_servers.Server, url string) AgentCard {

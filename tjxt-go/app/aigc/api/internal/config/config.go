@@ -68,6 +68,8 @@ type Config struct {
 		RegistryPort  int    `json:",default=5000"`
 		AgentBasePort int    `json:",default=6001"`
 		Heartbeat     int    `json:",default=30"`
+		// StartLocalAgents 是否在本进程内启动各模块 Agent；false 表示由 agentd 独立进程提供
+		StartLocalAgents bool `json:",default=true"`
 	}
 	// MCP外部技能服务器（可选）name -> endpoint
 	MCP map[string]string `json:",optional"`

@@ -60,6 +60,8 @@ A2A:
   RegistryPort: 5000
   AgentBasePort: 6001
   Heartbeat: 30
+  # true=API 进程内启动所有 Agent；false=由 agentd 独立进程提供（见 docs 第 20.18 节）
+  StartLocalAgents: true
 
 Log:
   Mode: console

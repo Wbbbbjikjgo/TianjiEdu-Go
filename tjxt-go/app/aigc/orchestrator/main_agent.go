@@ -51,11 +51,14 @@ type MainAgent struct {
 // Reset 清空会话上下文
 func (m *MainAgent) Reset(convId string) { m.ctxmgr.Reset(convId) }
 
-func NewMainAgent(chatModel model.ToolCallingChatModel, dir *Directory) *MainAgent {
+func NewMainAgent(chatModel model.ToolCallingChatModel, dir *Directory, ctxmgr *core.ContextManager) *MainAgent {
+	if ctxmgr == nil {
+		ctxmgr = core.NewContextManager()
+	}
 	return &MainAgent{
 		chatModel: chatModel,
 		intent:    core.NewIntentRecognizer(chatModel),
-		ctxmgr:    core.NewContextManager(),
+		ctxmgr:    ctxmgr,
 		dir:       dir,
 	}
 }

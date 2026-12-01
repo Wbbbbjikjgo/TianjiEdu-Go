@@ -118,9 +118,23 @@ func (e *Executor) runExternalMCP(ctx context.Context, text, skill string, param
 	if params == nil {
 		params = map[string]any{}
 	}
+	// 主编排已确认敏感操作时，把 confirm 透传给外部 MCP 工具
+	if hasConfirmMarker(text) {
+		if _, ok := params["confirm"]; !ok {
+			params["confirm"] = true
+		}
+	}
 	result, err := reg.CallTool(ctx, parts[0], parts[1], params)
 	if err != nil {
 		return "MCP 工具调用失败：" + err.Error()
+	}
+	if m, ok := result.(map[string]any); ok {
+		if _, ok := m["__interrupt"]; ok {
+			if msg, _ := m["message"].(string); strings.TrimSpace(msg) != "" {
+				return msg
+			}
+			return "该操作需要补充信息或确认。"
+		}
 	}
 	data, _ := json.Marshal(result)
 	return e.answer(ctx, fmt.Sprintf("外部 MCP 工具「%s」返回结果：\n%s\n请据此用简洁中文回答用户原问题：%s", skill, string(data), text))
