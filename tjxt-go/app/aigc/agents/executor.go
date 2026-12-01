@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"tjxt/app/aigc/core"
+	"tjxt/app/aigc/mcp_servers"
 	a2askill "tjxt/app/aigc/skill"
 
 	"github.com/cloudwego/eino/components/model"
@@ -24,8 +25,8 @@ func NewExecutor(client core.ToolClient, chatModel model.ToolCallingChatModel, s
 	return &Executor{client: client, chatModel: chatModel, systemPrompt: systemPrompt}
 }
 
-// Run 处理一段文本，返回最终回答
-func (e *Executor) Run(ctx context.Context, text string) string {
+// Run 处理一段文本，返回最终回答；userID 为当前登录用户（0 表示匿名）
+func (e *Executor) Run(ctx context.Context, text string, userID int64) string {
 	if e.chatModel == nil {
 		return "Agent 大模型未配置"
 	}
@@ -38,6 +39,7 @@ func (e *Executor) Run(ctx context.Context, text string) string {
 		hint = "\n外部 MCP 工具的 skill 用 \"服务器:工具名\"，见上方外部 MCP 列表。"
 	}
 	planPrompt := fmt.Sprintf(`你是天机学堂「%s」的能力执行规划器。
+当前登录用户ID：%d（工具参数需要 userId 且用户未明确指定时使用它）
 本模块 MCP 工具：
 %s
 外部 MCP 工具：
@@ -48,7 +50,7 @@ func (e *Executor) Run(ctx context.Context, text string) string {
 {"action":"call","skill":"工具名","params":{...}}
 或不需要工具时：
 {"action":"answer"}
-规则：只能使用上面列出的工具；参数名匹配 schema。%s`, e.moduleName(tools), moduleCatalog, extCatalog, text, hint)
+规则：只能使用上面列出的工具；参数名匹配 schema。%s`, e.moduleName(tools), userID, moduleCatalog, extCatalog, text, hint)
 
 	planResp, err := e.chatModel.Generate(ctx, []*schema.Message{
 		schema.SystemMessage("你是一个只输出 JSON 的工具规划器。"),
@@ -71,8 +73,17 @@ func (e *Executor) Run(ctx context.Context, text string) string {
 		return e.runExternalMCP(ctx, text, plan.Skill, plan.Params)
 	}
 
-	// 本模块 MCP 工具
-	res, err := e.client.CallTool(ctx, plan.Skill, plan.Params)
+	if plan.Params == nil {
+		plan.Params = map[string]any{}
+	}
+	// 主编排已确认敏感操作时放行（仅凭显式标记，避免“好/可以”误触发）
+	if _, ok := plan.Params["confirm"]; !ok && hasConfirmMarker(text) {
+		plan.Params["confirm"] = true
+	}
+
+	// 本模块 MCP 工具（把登录用户注入上下文，MCP Server 自动补全 userId）
+	callCtx := mcp_servers.WithUserID(ctx, userID)
+	res, err := e.client.CallTool(callCtx, plan.Skill, plan.Params)
 	if err != nil {
 		return "执行失败：" + err.Error()
 	}
@@ -128,6 +139,11 @@ func (e *Executor) answer(ctx context.Context, user string) string {
 		return "Agent 暂时不可用，请稍后重试。"
 	}
 	return resp.Content
+}
+
+// hasConfirmMarker 主编排在用户明确确认敏感操作时追加的标记
+func hasConfirmMarker(text string) bool {
+	return strings.Contains(text, "[用户已确认该操作")
 }
 
 func buildToolCatalog(tools []core.MCPTool) string {

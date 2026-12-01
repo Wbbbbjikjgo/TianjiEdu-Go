@@ -3,6 +3,7 @@ package agents
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -60,7 +61,7 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	}
 
 	text := ExtractText(req.Params.Message)
-	answer := s.executor.Run(r.Context(), text)
+	answer := s.executor.Run(r.Context(), text, metadataInt64(req.Params.Message.Metadata, "userId"))
 
 	task := &Task{
 		ID:        uuid.NewString(),
@@ -74,6 +75,24 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		History:   []Message{req.Params.Message},
 	}
 	writeJSON(w, JSONRPCResponse{JSONRPC: "2.0", ID: req.ID, Result: task})
+}
+
+func metadataInt64(m map[string]any, key string) int64 {
+	if m == nil {
+		return 0
+	}
+	switch v := m[key].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	case string:
+		n, _ := strconv.ParseInt(v, 10, 64)
+		return n
+	}
+	return 0
 }
 
 func writeJSON(w http.ResponseWriter, data any) {

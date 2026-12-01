@@ -41,6 +41,10 @@ func BuildModuleServers(rt *a2a.Runtime) map[string]*Server {
 							params[k] = v
 						}
 					}
+					// 当前登录用户自动注入（模型未显式给出 userId 时），避免跨 A2A 边界丢失身份
+					if uid := UserIDFrom(ctx); uid > 0 && isEmptyUserID(params["userId"]) {
+						params["userId"] = uid
+					}
 					res := agent.HandleTask(ctx, a2a.Task{Skill: sk, Parameters: params, Confirm: confirm})
 					if res.NeedConfirm {
 						return map[string]any{"__interrupt": "confirm", "message": res.Message}, nil
@@ -63,4 +67,20 @@ func BuildModuleServers(rt *a2a.Runtime) map[string]*Server {
 		out[name] = NewServer(name, agent.Description(), tools)
 	}
 	return out
+}
+
+func isEmptyUserID(v any) bool {
+	switch t := v.(type) {
+	case nil:
+		return true
+	case int:
+		return t <= 0
+	case int64:
+		return t <= 0
+	case float64:
+		return t <= 0
+	case string:
+		return t == "" || t == "0"
+	}
+	return false
 }

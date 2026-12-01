@@ -165,6 +165,35 @@ var knowledgeKeywords = []string{
 	"社区", "论坛", "问答", "讨论",
 }
 
+// IsConfirm 判断用户是否在明确确认敏感操作/继续任务（收紧，避免“好课程/可以查”之类误触发）
+func IsConfirm(text string) bool {
+	t := normalizeConfirm(text)
+	if t == "" {
+		return false
+	}
+	switch t {
+	case "确认", "确定", "继续", "同意", "是的", "好", "好的", "好呀", "好吧", "ok", "yes", "y":
+		return true
+	}
+	for _, p := range []string{"确认", "确定", "同意", "继续"} {
+		if strings.HasPrefix(t, p) && len([]rune(t)) <= 6 {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeConfirm(text string) string {
+	t := strings.ToLower(strings.TrimSpace(text))
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '\n', '，', ',', '。', '.', '！', '!', '？', '?', '~', '～', '、', '：', ':':
+			return -1
+		}
+		return r
+	}, t)
+}
+
 func isKnowledgeQuery(text string) bool {
 	lower := strings.ToLower(text)
 	for _, kw := range knowledgeKeywords {

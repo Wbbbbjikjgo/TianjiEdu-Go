@@ -238,8 +238,8 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	if heartbeat <= 0 {
 		heartbeat = 30 * time.Second
 	}
-	_, staticURLs := agents.StartAll(runtime, chatModel, a2aHost, registryURL, c.A2A.AgentBasePort, heartbeat)
-	directory := orchestrator.NewDirectory(registryURL, staticURLs)
+	_, agentURLs := agents.StartAll(runtime, chatModel, a2aHost, registryURL, c.A2A.AgentBasePort, heartbeat)
+	directory := orchestrator.NewDirectory(registryURL, agentURLs)
 	mainAgent := orchestrator.NewMainAgent(chatModel, directory)
 	mainAgent.Persist = persistFn
 
@@ -249,7 +249,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	} else {
 		for _, item := range runtime.Registry.List() {
 			name, _ := item["name"].(string)
-			url, _ := item["url"].(string)
+			url := agentURLs[name]
 			skills, _ := item["skills"].([]string)
 			nacos.RegisterAndDeregister(nc, nacos.RegisterParams{
 				ServiceName: "a2a-agent-" + name,

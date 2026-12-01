@@ -31,9 +31,10 @@ type Part struct {
 
 // Message A2A 消息
 type Message struct {
-	Role      string `json:"role"`
-	Parts     []Part `json:"parts"`
-	MessageID string `json:"messageId,omitempty"`
+	Role      string         `json:"role"`
+	Parts     []Part         `json:"parts"`
+	MessageID string         `json:"messageId,omitempty"`
+	Metadata  map[string]any `json:"metadata,omitempty"`
 }
 
 // Artifact 任务产物

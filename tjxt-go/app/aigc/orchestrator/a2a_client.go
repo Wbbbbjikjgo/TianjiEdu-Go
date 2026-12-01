@@ -35,18 +35,20 @@ func FetchCard(ctx context.Context, baseURL string) (*agents.AgentCard, error) {
 }
 
 // Call 通过标准 A2A JSON-RPC(message/send) 调用远程 Agent，返回最终文本
-func Call(ctx context.Context, baseURL, text string) (string, error) {
+func Call(ctx context.Context, baseURL, text string, userID int64) (string, error) {
+	msg := agents.Message{
+		Role:      "user",
+		Parts:     []agents.Part{{Kind: "text", Text: text}},
+		MessageID: uuid.NewString(),
+	}
+	if userID > 0 {
+		msg.Metadata = map[string]any{"userId": userID}
+	}
 	rpcReq := agents.JSONRPCRequest{
 		JSONRPC: "2.0",
 		ID:      uuid.NewString(),
 		Method:  "message/send",
-		Params: agents.JSONRPCParams{
-			Message: agents.Message{
-				Role:      "user",
-				Parts:     []agents.Part{{Kind: "text", Text: text}},
-				MessageID: uuid.NewString(),
-			},
-		},
+		Params:  agents.JSONRPCParams{Message: msg},
 	}
 	body, _ := json.Marshal(rpcReq)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(baseURL, "/")+"/", bytes.NewReader(body))
