@@ -5,10 +5,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"time"
-
-	"github.com/cloudwego/eino/components/model"
-	"github.com/redis/go-redis/v9"
 
 	"tjxt/app/aigc/rag"
 
@@ -40,34 +36,14 @@ type Clients struct {
 	Knowledge *rag.Pipeline
 }
 
-// Runtime aigc 多智能体运行时
+// Runtime aigc 工具运行时：只保存各模块 Agent（工具集合）
 type Runtime struct {
-	Registry    *Registry
-	Router      *Router
-	Context     *ContextManager
-	Intent      *IntentRecognizer
-	Planner     *Planner
-	Audit       *Audit
-	Guard       *Guard
-	Memory      *LongTermMemory
-	Idempotency *IdempotencyStore
-	Preferences *PreferenceMemory
-	ChatModel   model.ToolCallingChatModel
-	BaseURL     string
-	// Persist 可选：将对话持久化（如写入 MongoDB）
-	Persist func(convId, question, answer string)
+	Registry *Registry
 }
 
-// BuildRuntime 构建所有模块 Agent 与路由器
-func BuildRuntime(c *Clients, chatModel model.ToolCallingChatModel, baseURL string, rdb *redis.Client) *Runtime {
+// BuildRuntime 构建所有模块 Agent（工具集合）；编排由 orchestrator 负责
+func BuildRuntime(c *Clients, baseURL string) *Runtime {
 	registry := NewRegistry()
-	ctxmgr := NewRedisContextManager(rdb, 30*time.Minute)
-	slots := NewSlotFiller()
-	intent := NewIntentRecognizer(chatModel)
-	audit := NewAudit(500)
-	guard := NewGuard()
-	memory := NewLongTermMemory(rdb)
-
 	url := func(name string) string { return strings.TrimRight(baseURL, "/") + "/a2a/agents/" + name }
 
 	buildCourseAgent(c, registry, url("course"))
@@ -86,20 +62,7 @@ func BuildRuntime(c *Clients, chatModel model.ToolCallingChatModel, baseURL stri
 	buildSkillAgent(registry, url("skill"))
 	buildChartAgent(registry, url("chart"))
 
-	return &Runtime{
-		Registry:    registry,
-		Router:      NewRouter(registry, intent, slots, ctxmgr, audit, guard),
-		Context:     ctxmgr,
-		Intent:      intent,
-		Planner:     NewPlanner(chatModel, registry, audit),
-		Audit:       audit,
-		Guard:       guard,
-		Memory:      memory,
-		Idempotency: NewIdempotencyStore(10 * time.Minute),
-		Preferences: NewPreferenceMemory(rdb),
-		ChatModel:   chatModel,
-		BaseURL:     baseURL,
-	}
+	return &Runtime{Registry: registry}
 }
 
 // ========== course agent ==========

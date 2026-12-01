@@ -6,9 +6,9 @@ import (
 	"sort"
 	"time"
 
-	"tjxt/app/aigc/a2a"
 	"tjxt/app/aigc/api/internal/svc"
 	"tjxt/app/aigc/model"
+	"tjxt/app/aigc/orchestrator"
 	"tjxt/app/aigc/skill"
 	"tjxt/common/core/ctxdata"
 	"tjxt/common/core/response"
@@ -34,14 +34,14 @@ func NewChatHandler(svcCtx *svc.ServiceContext) *ChatHandler {
 	return &ChatHandler{svcCtx: svcCtx}
 }
 
-// Chat 非流式对话：统一走 A2A 多智能体
+// Chat 非流式对话：主 Agent 编排（发现并调用远程 A2A Agent）
 func (h *ChatHandler) Chat(w http.ResponseWriter, r *http.Request) {
-	a2a.Chat(h.svcCtx.A2A)(w, r)
+	orchestrator.Chat(h.svcCtx.Orchestrator)(w, r)
 }
 
-// ChatStream 流式对话：统一走 A2A 编排
+// ChatStream 流式对话：主 Agent 编排（远程 A2A Agent）
 func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
-	a2a.StreamChat(h.svcCtx.A2A)(w, r)
+	orchestrator.Stream(h.svcCtx.Orchestrator)(w, r)
 }
 
 // SessionList 会话列表
@@ -116,8 +116,8 @@ func (h *ChatHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
 	h.svcCtx.MongoDB.Collection("sessions").DeleteOne(ctx, bson.M{"conversationId": id})
 	h.svcCtx.MongoDB.Collection("chat_record").DeleteOne(ctx, bson.M{"conversationId": id})
 	h.svcCtx.RedisMem.ClearMemory(ctx, id)
-	if h.svcCtx.A2A != nil {
-		h.svcCtx.A2A.Context.Reset(id)
+	if h.svcCtx.Orchestrator != nil {
+		h.svcCtx.Orchestrator.Reset(id)
 	}
 	response.Ok(w, r)
 }

@@ -7,11 +7,11 @@ import (
 
 	"tjxt/common/middleware"
 
-	"tjxt/app/aigc/a2a"
 	"tjxt/app/aigc/api/internal/config"
 	"tjxt/app/aigc/api/internal/handler"
 	"tjxt/app/aigc/api/internal/svc"
 	"tjxt/app/aigc/model"
+	"tjxt/app/aigc/orchestrator"
 	"tjxt/common/core/response"
 	"tjxt/pkg/nacos"
 
@@ -91,66 +91,26 @@ func main() {
 			Path:    "/mcp/add",
 			Handler: chatHandler.AddMCP,
 		},
-		// ===== A2A 多智能体（对齐 SmartVoyage 架构） =====
+		// ===== 真实 A2A 编排：主 Agent 发现并调用远程 Agent =====
 		{
 			Method:  http.MethodPost,
-			Path:    "/a2a/chat",
-			Handler: a2a.Chat(ctx.A2A),
-		},
-		{
-			Method:  http.MethodPost,
-			Path:    "/a2a/chat/stream",
-			Handler: a2a.StreamChat(ctx.A2A),
+			Path:    "/a2a/orchestrate",
+			Handler: orchestrator.Chat(ctx.Orchestrator),
 		},
 		{
 			Method:  http.MethodPost,
-			Path:    "/a2a/plan",
-			Handler: a2a.PlanExecute(ctx.A2A),
+			Path:    "/a2a/orchestrate/stream",
+			Handler: orchestrator.Stream(ctx.Orchestrator),
 		},
 		{
 			Method:  http.MethodGet,
-			Path:    "/a2a/audit",
-			Handler: a2a.AuditHandler(ctx.A2A),
+			Path:    "/a2a/registry/agents",
+			Handler: orchestrator.Agents(ctx.A2ADirectory),
 		},
 		{
 			Method:  http.MethodGet,
-			Path:    "/a2a/metrics",
-			Handler: a2a.MetricsHandler(ctx.A2A),
-		},
-		{
-			Method:  http.MethodGet,
-			Path:    "/a2a/agents",
-			Handler: a2a.ListAgents(ctx.A2A),
-		},
-		{
-			Method:  http.MethodGet,
-			Path:    "/a2a/agents/:name/card",
-			Handler: a2a.AgentCardHandler(ctx.A2A),
-		},
-		{
-			Method:  http.MethodGet,
-			Path:    "/a2a/agents/:name/tools",
-			Handler: a2a.ToolsHandler(ctx.A2A),
-		},
-		{
-			Method:  http.MethodPost,
-			Path:    "/a2a/agents/:name/invoke",
-			Handler: a2a.InvokeAgent(ctx.A2A),
-		},
-		{
-			Method:  http.MethodGet,
-			Path:    "/a2a/.well-known/agent-card.json",
-			Handler: a2a.WellKnown(ctx.A2A),
-		},
-		{
-			Method:  http.MethodGet,
-			Path:    "/a2a/session/:id",
-			Handler: a2a.SessionHandler(ctx.A2A),
-		},
-		{
-			Method:  http.MethodPost,
-			Path:    "/a2a/mcp",
-			Handler: a2a.MCPHandler(ctx.A2A),
+			Path:    "/a2a/registry/agents/:name/card",
+			Handler: orchestrator.Card(ctx.A2ADirectory),
 		},
 	})
 

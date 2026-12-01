@@ -7,9 +7,12 @@ import (
 	"time"
 
 	"tjxt/app/aigc/a2a"
+	"tjxt/app/aigc/agents"
 	"tjxt/app/aigc/api/internal/config"
 	"tjxt/app/aigc/memory"
+	"tjxt/app/aigc/orchestrator"
 	"tjxt/app/aigc/rag"
+	"tjxt/app/aigc/registry"
 	"tjxt/app/aigc/skill"
 	"tjxt/common/rpcmeta"
 	"tjxt/pkg/nacos"
@@ -27,7 +30,6 @@ import (
 
 	"github.com/cloudwego/eino-ext/components/model/qwen"
 	"github.com/cloudwego/eino/components/model"
-	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/zrpc"
 	"go.mongodb.org/mongo-driver/bson"
@@ -55,8 +57,11 @@ type ServiceContext struct {
 	RemarkRpc    pbRemark.RemarkServiceClient
 	MessageRpc   pbMessage.MessageServiceClient
 	AuthRpc      pbAuth.AuthServiceClient
-	// A2A 多智能体运行时
+	// A2A 多智能体运行时（工具/意图底层）
 	A2A *a2a.Runtime
+	// 主 Agent 编排（发现远程 Agent + A2A 调用）
+	Orchestrator *orchestrator.MainAgent
+	A2ADirectory *orchestrator.Directory
 	// RAG知识库管线
 	RAGPipeline *rag.Pipeline
 }
@@ -195,11 +200,10 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		Exam: examRpc, Promotion: promotionRpc, Remark: remarkRpc, Search: searchRpc,
 		Message: messageRpc, Auth: authRpc, Knowledge: ragPipeline,
 	}
-	rdb := redis.NewClient(&redis.Options{Addr: c.Redis.Host, Password: c.Redis.Pass})
-	runtime := a2a.BuildRuntime(a2aClients, chatModel, fmt.Sprintf("http://localhost:%d", c.Port), rdb)
+	runtime := a2a.BuildRuntime(a2aClients, fmt.Sprintf("http://localhost:%d", c.Port))
 
 	// 会话持久化到 MongoDB（复用原有 sessions / chat_record 集合）
-	runtime.Persist = func(convId, question, answer string) {
+	persistFn := func(convId, question, answer string) {
 		ctx := context.Background()
 		chatColl := db.Collection("chat_record")
 		filter := bson.M{"conversationId": convId}
@@ -222,7 +226,24 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		}, opts)
 	}
 
-	// ===== 将每个 Agent 名片注册到 Nacos（A2A 注册中心） =====
+	// ===== 启动真实 A2A：注册中心 + 每模块一个 HTTP Agent + 主 Agent 编排 =====
+	a2aHost := c.A2A.Host
+	if a2aHost == "" {
+		a2aHost = "127.0.0.1"
+	}
+	registryURL := fmt.Sprintf("http://%s:%d", a2aHost, c.A2A.RegistryPort)
+	regServer := registry.NewServer(90 * time.Second)
+	regServer.Start(fmt.Sprintf("%s:%d", a2aHost, c.A2A.RegistryPort))
+	heartbeat := time.Duration(c.A2A.Heartbeat) * time.Second
+	if heartbeat <= 0 {
+		heartbeat = 30 * time.Second
+	}
+	_, staticURLs := agents.StartAll(runtime, chatModel, a2aHost, registryURL, c.A2A.AgentBasePort, heartbeat)
+	directory := orchestrator.NewDirectory(registryURL, staticURLs)
+	mainAgent := orchestrator.NewMainAgent(chatModel, directory)
+	mainAgent.Persist = persistFn
+
+	// ===== 将每个 Agent 名片注册到 Nacos（可选的服务发现） =====
 	if nc, err := nacos.NewNamingClient(c.Nacos); err != nil {
 		logx.Errorf("A2A Agent 注册 Nacos 失败: %v", err)
 	} else {
@@ -256,6 +277,8 @@ func NewServiceContext(c config.Config) *ServiceContext {
 		MessageRpc:   messageRpc,
 		AuthRpc:      authRpc,
 		A2A:          runtime,
+		Orchestrator: mainAgent,
+		A2ADirectory: directory,
 		RAGPipeline:  ragPipeline,
 	}
 }

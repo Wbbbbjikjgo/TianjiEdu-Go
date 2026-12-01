@@ -23,30 +23,6 @@ type ToolSpec struct {
 	Denied bool `json:"denied,omitempty"`
 }
 
-// FormField 结构化补参/确认表单字段（借鉴 ERP-AGENT HITL）
-type FormField struct {
-	Key         string              `json:"key"`
-	Label       string              `json:"label"`
-	Type        string              `json:"type"`
-	Required    bool                `json:"required"`
-	Placeholder string              `json:"placeholder,omitempty"`
-	Help        string              `json:"help,omitempty"`
-	Options     []map[string]string `json:"options,omitempty"`
-}
-
-// Interrupt 人工介入（确认/补参）
-type Interrupt struct {
-	Type        string      `json:"type"` // approval | supplement
-	Title       string      `json:"title"`
-	Description string      `json:"description,omitempty"`
-	Agent       string      `json:"agent"`
-	Skill       string      `json:"skill"`
-	Action      string      `json:"action,omitempty"`
-	Fields      []FormField `json:"fields,omitempty"`
-	Missing     []string    `json:"missing,omitempty"`
-	Risk        string      `json:"risk,omitempty"`
-}
-
 // AgentCard A2A 协议中的 Agent 名片
 type AgentCard struct {
 	Name         string         `json:"name"`

@@ -54,55 +54,6 @@ func TestSensitiveRequiresConfirm(t *testing.T) {
 	}
 }
 
-func TestRouterMissingThenFill(t *testing.T) {
-	reg := NewRegistry()
-	course := NewAgent("CourseAgent", "test", "1.0.0")
-	course.Register(&ToolSpec{Name: "get_course_info", Required: []string{"courseId"}}, func(ctx context.Context, p map[string]any) (any, error) {
-		return map[string]any{"courseId": pInt64(p, "courseId")}, nil
-	})
-	reg.Register("course", course, "http://localhost/a2a/agents/course")
-
-	cm := NewContextManager()
-	router := NewRouter(reg, NewIntentRecognizer(nil), NewSlotFiller(), cm, NewAudit(10), NewGuard())
-
-	res := router.Route(context.Background(), "conv-1", "查课程详情", 1, false)
-	if len(res.Missing) != 1 || res.Missing[0] != "courseId" {
-		t.Fatalf("first turn missing = %v, want [courseId]", res.Missing)
-	}
-
-	res2 := router.Route(context.Background(), "conv-1", "123", 1, false)
-	if !res2.Success {
-		t.Fatalf("second turn should succeed after slot fill: %+v", res2)
-	}
-	data, ok := res2.Data.(map[string]any)
-	if !ok || data["courseId"] != int64(123) {
-		t.Fatalf("unexpected data: %#v", res2.Data)
-	}
-}
-
-func TestAuditMask(t *testing.T) {
-	a := NewAudit(10)
-	a.Record(AuditRecord{Agent: "message", Skill: "send_sms", Params: map[string]any{"phone": "13800000000", "templateCode": "S1"}})
-	recs := a.List(1)
-	if len(recs) != 1 {
-		t.Fatal("expected one audit record")
-	}
-	if recs[0].Params["phone"] != "***" {
-		t.Fatalf("phone not masked: %v", recs[0].Params["phone"])
-	}
-}
-
-func TestIsConfirm(t *testing.T) {
-	for _, s := range []string{"确认", "确定", "继续", "好的", "yes"} {
-		if !IsConfirm(s) {
-			t.Fatalf("%q should be confirm", s)
-		}
-	}
-	if IsConfirm("不要") {
-		t.Fatal("不要 should not be confirm")
-	}
-}
-
 func TestIntentEval(t *testing.T) {
 	cases := map[string]string{
 		"推荐Go课程":   "course_query",

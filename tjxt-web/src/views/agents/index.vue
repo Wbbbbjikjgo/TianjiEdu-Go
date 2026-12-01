@@ -5,9 +5,8 @@
         <h2>A2A 智能体中心</h2>
         <p class="sub">每个业务模块是一个独立 Agent，对外暴露可调用的工具（MCP/Tool）</p>
       </div>
-      <div class="metrics" v-if="metrics">
-        <span>调用总数：<b>{{ metrics.total ?? 0 }}</b></span>
-        <span>错误数：<b>{{ metrics.errors ?? 0 }}</b></span>
+      <div class="metrics">
+        <span>在线 Agent：<b>{{ agents.length }}</b></span>
       </div>
     </div>
 
@@ -51,18 +50,16 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getAgents, getAgentTools, getMetrics, type AgentInfo, type AgentTool } from '@/api/a2a'
+import { getAgents, getAgentTools, type AgentInfo, type AgentTool } from '@/api/a2a'
 
 const agents = ref<AgentInfo[]>([])
 const tools = ref<AgentTool[]>([])
 const current = ref<AgentInfo | null>(null)
 const dialogVisible = ref(false)
-const metrics = ref<Record<string, any> | null>(null)
 
 onMounted(async () => {
   try {
     agents.value = await getAgents()
-    metrics.value = await getMetrics().catch(() => null)
   } catch {
     ElMessage.error('加载智能体失败')
   }

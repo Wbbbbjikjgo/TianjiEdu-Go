@@ -62,6 +62,13 @@ type Config struct {
 	AuthRpc struct {
 		Target string
 	}
+	// A2A 真实协议编排：注册中心 + 各模块 Agent 独立 HTTP 服务
+	A2A struct {
+		Host          string `json:",default=127.0.0.1"`
+		RegistryPort  int    `json:",default=5000"`
+		AgentBasePort int    `json:",default=6001"`
+		Heartbeat     int    `json:",default=30"`
+	}
 	// MCP外部技能服务器（可选）name -> endpoint
 	MCP map[string]string `json:",optional"`
 	// Skill数据目录（.md技能文件存储位置）
