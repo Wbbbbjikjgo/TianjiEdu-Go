@@ -1,6 +1,6 @@
 # 天机学堂 (TianJi XueTang)
 
-> 一个基于 Go 微服务架构的在线教育平台，从 Java 版本迁移重构。
+> 一个基于 Go 微服务架构的在线教育平台，从 Java 版本迁移重构，并内置 **A2A 多智能体 + MCP 工具协议**的 AI 能力。
 
 ## 项目简介
 
@@ -8,11 +8,15 @@
 
 ### 核心特性
 
-- **AI 智能助手** - 基于 Eino 框架 + 通义千问大模型，支持 Tool Calling、多轮对话、流式输出
-- **微服务架构** - 15+ 个独立微服务，通过 API 网关统一路由
-- **gRPC 通信** - 服务间采用 Protobuf + gRPC 高性能通信
-- **前后端分离** - Vue 3 + Vite 现代化前端工程
+- **A2A 多智能体** - 每个业务模块是一个独立 Agent（独立端口 / AgentCard / JSON-RPC `message/send`），主 Agent 负责意图识别与远程编排
+- **真实 MCP 工具协议** - 模块内置的 gRPC 工具统一包装为 MCP Server，Agent 通过 `tools/list`、`tools/call` 获取并调用
+- **注册中心发现** - 独立注册中心（心跳 + TTL），主编排按名字发现 Agent，支持单进程或多进程部署
+- **HITL 人在回路** - 敏感工具（下单/短信等）先返回 `interrupt` 让用户确认；缺少参数会追问并跨轮续接
+- **RAG 知识库** - Qdrant + Embedding + Rerank，支撑平台规则/售后/活动等问答
+- **Skill 扩展** - 支持从磁盘/URL 安装 `.md` 技能与外部 MCP Server
+- **微服务 + gRPC** - 15+ 个独立微服务，Protobuf + gRPC 高性能通信
 - **SSE 流式对话** - Server-Sent Events 实现实时 AI 对话体验
+- **前后端分离** - Vue 3 + Vite 现代化前端工程
 
 ---
 
@@ -25,14 +29,17 @@
 | 微服务框架 | [Go-Zero](https://github.com/zeromicro/go-zero) v1.7.2 | API + RPC 双引擎 |
 | AI 框架 | [Eino](https://github.com/cloudwego/eino) v0.9.2 | CloudWeGo 开源 LLM 框架 |
 | 大模型 | 通义千问 (Qwen) | 通过 DashScope API 调用 |
+| 多智能体协议 | A2A (JSON-RPC 2.0) | AgentCard + `message/send` |
+| 工具协议 | MCP | `initialize` / `tools/list` / `tools/call` |
 | 数据库 | MySQL + GORM | 业务数据存储 |
-| 缓存 | Redis | 会话记忆、热点数据 |
+| 缓存 | Redis | 会话上下文（含 pending）、热点数据 |
 | 文档库 | MongoDB | AI 对话记录持久化 |
+| 向量库 | Qdrant | RAG 知识库检索 |
 | 搜索 | Elasticsearch | 课程全文检索 |
 | 消息队列 | RabbitMQ | 异步任务处理 |
 | 服务注册 | Nacos | 服务发现与配置中心 |
 | 对象存储 | 阿里云 OSS | 图片/视频存储 |
-| 认证 | JWT | 用户身份认证 |
+| 认证 | JWT (RS256) | 用户身份认证，`/jwks` 暴露公钥 |
 
 ### 前端 (tjxt-web)
 
@@ -48,23 +55,66 @@
 
 ---
 
+## AI 架构（A2A + MCP）
+
+```
+浏览器 (Vue 3)
+   │  HTTP / SSE  :10010
+   ▼
+API 网关
+   │
+   ├─ user / course / trade / learning / exam / ...（API + gRPC）
+   │
+   └─ aigc-api :8094
+         │
+         ├─ orchestrator.MainAgent（主 Agent）
+         │     ├─ core.IntentRecognizer  意图识别（规则 + LLM）
+         │     ├─ orchestrator.Directory 向注册中心发现 Agent
+         │     └─ A2A JSON-RPC message/send（metadata 携带 userId）
+         │
+         ├─ registry :5000   注册中心（/register、心跳、/.well-known/agents）
+         │
+         └─ agents :6001+    每个模块一个 Agent
+               ├─ AgentCard  /.well-known/agent-card.json
+               ├─ Executor   LLM 规划 → MCP 工具调用
+               └─ MCP tools/list + tools/call
+                     └─ mcp_servers → a2a.BaseAgent → gRPC 各微服务
+```
+
+一次对话的流程：
+
+1. 用户提问 → `orchestrator.MainAgent` 识别意图，映射到模块 Agent；
+2. 向注册中心解析 Agent 的真实 URL，发标准 A2A `message/send`；
+3. 子 Agent 用大模型经 **MCP `tools/list`** 选工具、**`tools/call`** 执行（内部即 gRPC 调用）；
+4. 敏感工具返回 `interrupt(confirm)`，缺参返回 `interrupt(supplement)`，主编排负责追问与跨轮续接（状态存 Redis）；
+5. 结果作为 A2A Task 返回，主编排持久化到 MongoDB 并流式输出。
+
+> 详细逐文件讲解见 [`tjxt-go/docs/从0到1源码阅读指南.md`](tjxt-go/docs/从0到1源码阅读指南.md) 第 20-21 章。
+
+---
+
 ## 项目结构
 
 ```
-go-天机学堂/
+TianjiEdu-Go/
 ├── tjxt-go/                    # 后端 Go 微服务集群
 │   ├── app/                    # 应用层
 │   │   ├── gateway/            # API 网关 (端口 10010)
-│   │   ├── user/               # 用户服务
-│   │   │   ├── api/            # HTTP API (端口 8082)
-│   │   │   └── rpc/            # gRPC 服务
-│   │   ├── course/             # 课程服务 (端口 8083)
+│   │   ├── user/               # 用户服务 (API 8082 / gRPC)
+│   │   ├── course/             # 课程服务 (API 8083 / gRPC)
 │   │   ├── aigc/               # AI 智能对话服务
 │   │   │   ├── api/            # HTTP API (端口 8094)
+│   │   │   │   └── cmd/agentd/ # 独立 Agent 进程入口（可选多进程）
 │   │   │   ├── rpc/            # gRPC 服务
-│   │   │   ├── agent/          # ReAct Agent 实现
-│   │   │   ├── memory/         # Redis 对话记忆
-│   │   │   ├── tool/           # Tool Calling 工具
+│   │   │   ├── orchestrator/   # 主 Agent：意图 → 发现 → A2A 调用
+│   │   │   ├── agents/         # 每个模块一个 A2A Agent（AgentCard + HTTP）
+│   │   │   ├── registry/       # A2A 注册中心（server + 心跳 client）
+│   │   │   ├── core/           # 意图 / 槽位 / 会话(Redis) / MCP 客户端
+│   │   │   ├── mcp_servers/    # 把模块工具暴露为真实 MCP Server
+│   │   │   ├── a2a/            # 工具运行时（BaseAgent / ToolSpec / 13 模块工具集）
+│   │   │   ├── skill/          # Skill 管理 + 外部 MCP 客户端
+│   │   │   ├── rag/            # RAG 知识库（Embedding / Qdrant / Rerank）
+│   │   │   ├── memory/         # Redis 对话记忆（旧链路）
 │   │   │   └── model/          # 数据模型
 │   │   ├── search/             # 搜索服务 (端口 8085)
 │   │   ├── trade/              # 交易服务 (端口 8087)
@@ -78,41 +128,32 @@ go-天机学堂/
 │   │   ├── remark/             # 评价服务 (端口 8089)
 │   │   └── data/               # 数据服务 (端口 8096)
 │   ├── common/                 # 公共组件
-│   │   ├── core/               # 核心工具 (错误处理、响应封装、JWT)
-│   │   ├── middleware/         # 中间件 (认证)
-│   │   └── utils/              # 工具函数
-│   ├── pkg/                    # 第三方封装
-│   │   ├── ai/                 # AI 客户端
-│   │   ├── oss/                # 对象存储
-│   │   ├── pay/                # 支付
-│   │   └── sms/                # 短信
-│   ├── proto/                  # Protobuf 定义
-│   ├── rpc/                    # gRPC 生成代码
-│   ├── scripts/                # 初始化脚本
-│   │   ├── init_es/            # ES 索引初始化
-│   │   └── init_mongo/         # MongoDB 初始化
-│   ├── go.mod                  # Go 模块定义
+│   │   ├── core/               # 错误处理、响应封装、ctxdata
+│   │   ├── middleware/         # 认证 / 用户信息注入
+│   │   └── rpcmeta/            # gRPC 元数据透传拦截器
+│   ├── pkg/                    # 第三方封装（ai / oss / pay / sms / nacos / jwtauth）
+│   ├── rpc/                    # Protobuf 定义 + 生成代码（rpc/<module>/<module>.proto）
+│   ├── scripts/                # 初始化脚本（SQL / ES / Mongo）
+│   ├── docs/                   # 源码阅读指南
+│   ├── go.mod                  # Go 模块定义（module tjxt）
 │   └── Makefile                # 构建命令
 │
 ├── tjxt-web/                   # 前端 Vue 3 应用
 │   ├── src/
-│   │   ├── views/              # 页面组件
+│   │   ├── views/
 │   │   │   ├── home/           # 首页
 │   │   │   ├── chat/           # AI 对话页
+│   │   │   ├── agents/         # Agent 中心（注册中心发现 + AgentCard）
 │   │   │   └── course/         # 课程中心
+│   │   ├── api/a2a.ts          # 注册中心 / AgentCard 接口
 │   │   ├── components/         # 公共组件
-│   │   │   └── ChatMessage/    # 对话消息气泡
 │   │   ├── stores/             # Pinia 状态管理
-│   │   ├── utils/              # 工具函数
-│   │   │   ├── request.ts      # Axios 封装
-│   │   │   └── sse.ts          # SSE 流式请求
-│   │   ├── router/             # 路由配置
-│   │   └── styles/             # 全局样式
-│   ├── vite.config.ts          # Vite 配置
+│   │   ├── utils/              # request.ts / sse.ts
+│   │   └── router/             # 路由配置
+│   ├── vite.config.ts
 │   └── package.json
 │
-├── 天机学堂Java转Go方案.md       # 迁移方案文档
-└── README.md                   # 本文件
+└── README.md
 ```
 
 ---
@@ -128,7 +169,8 @@ go-天机学堂/
 
 ### 可选 (按需启动)
 
-- **MongoDB** 5.0+ (AI 对话功能需要)
+- **MongoDB** 5.0+ (AI 对话记录需要)
+- **Qdrant** (RAG 知识库需要)
 - **Elasticsearch** 7.x (搜索功能需要)
 - **RabbitMQ** 3.x (异步消息需要)
 - **Nacos** 2.x (服务发现需要)
@@ -141,7 +183,7 @@ go-天机学堂/
 
 ```bash
 git clone <repo-url>
-cd go-天机学堂
+cd TianjiEdu-Go
 ```
 
 ### 2. 初始化数据库
@@ -151,100 +193,74 @@ cd go-天机学堂
 mysql -u root -p < tjxt-go/scripts/sql/tjxt_all_tables.sql
 ```
 
-### 3. 配置环境变量
+### 3. 配置
 
-编辑 `tjxt-go/.env` 文件，配置你的服务地址：
+复制并编辑环境变量，同时按需修改各服务配置：
 
-```env
-# MySQL
-MYSQL_HOST=localhost
-MYSQL_PORT=3306
-MYSQL_USER=root
-MYSQL_PASSWORD=your_password
+```bash
+cp tjxt-go/.env.example tjxt-go/.env
+```
 
-# Redis
-REDIS_HOST=localhost
-REDIS_PORT=6379
+主要配置在 `tjxt-go/app/*/api/etc/*.yaml`：
 
-# MongoDB (AI功能需要)
-MONGO_URI=mongodb://localhost:27017
+```yaml
+# app/aigc/api/etc/aigc.yaml（节选）
+AI:
+  DashScope:
+    ApiKey: your_api_key      # 通义千问 API Key
 
-# AI 大模型 (通义千问)
-DASHSCOPE_API_KEY=your_api_key
+A2A:
+  Host: 127.0.0.1
+  RegistryPort: 5000          # 注册中心
+  AgentBasePort: 6001         # 各 Agent 起始端口（6001, 6002, ...）
+  Heartbeat: 30
+  StartLocalAgents: true      # true=API 进程内启动所有 Agent
 ```
 
 ### 4. 启动后端服务
 
-#### 方式一：单独启动服务
-
 ```bash
 cd tjxt-go
 
-# 设置 Go 环境变量（国内网络需要）
+# 国内网络建议设置
 export GOSUMDB=off
-export GONOSUMCHECK=*
 export GOPROXY=https://goproxy.cn,direct
 
-# 下载依赖
 go mod tidy
 
-# 启动 API 网关
+# 启动网关与业务服务
 go run ./app/gateway
-
-# 启动用户服务
 go run ./app/user/api
-
-# 启动课程服务
 go run ./app/course/api
+# ... 其余模块
 
-# 启动 AI 对话服务
+# 启动 AI 服务（默认会自动拉起注册中心 + 全部 Agent）
 go run ./app/aigc/api
 ```
 
-#### 方式二：使用 Makefile (Linux/Mac)
-
-```bash
-cd tjxt-go
-
-# 编译所有服务
-make build
-
-# 启动网关
-make run-gateway
-
-# 启动各服务
-make run-user
-make run-course
-make run-aigc
-# ... 更多服务见 Makefile
-```
-
-#### 方式三：Windows PowerShell
+Windows PowerShell：
 
 ```powershell
-cd tjxt-go
-
-# 设置环境变量
 $env:GOSUMDB="off"
-$env:GONOSUMCHECK="*"
 $env:GOPROXY="https://goproxy.cn,direct"
-
-# 启动服务
-go run ./app/gateway
-go run ./app/user/api
-go run ./app/course/api
 go run ./app/aigc/api
+```
+
+#### 可选：把每个 Agent 跑成独立进程
+
+把 `aigc.yaml` 的 `A2A.StartLocalAgents` 设为 `false`，然后为每个模块启动一个 `agentd`：
+
+```bash
+go run ./app/aigc/api/cmd/agentd -f app/aigc/api/etc/aigc.yaml -agent course -port 6001
+go run ./app/aigc/api/cmd/agentd -f app/aigc/api/etc/aigc.yaml -agent trade  -port 6002
+# ... 其余模块同理
 ```
 
 ### 5. 启动前端
 
 ```bash
 cd tjxt-web
-
-# 安装依赖
 npm install
-
-# 启动开发服务器
 npm run dev
 ```
 
@@ -259,7 +275,7 @@ npm run dev
 | API 网关 | HTTP | 10010 | 统一入口，路由转发 |
 | 用户服务 | HTTP | 8082 | 用户注册/登录/信息管理 |
 | 课程服务 | HTTP | 8083 | 课程 CRUD、分类管理 |
-| AI 对话 | HTTP | 8094 | 智能问答、课程推荐 |
+| AI 对话 | HTTP | 8094 | 智能问答、A2A 编排 |
 | 搜索服务 | HTTP | 8085 | 课程搜索 |
 | 消息服务 | HTTP | 8086 | 站内消息 |
 | 交易服务 | HTTP | 8087 | 订单、购物车 |
@@ -271,6 +287,10 @@ npm run dev
 | 营销服务 | HTTP | 8093 | 优惠券、促销 |
 | 权限服务 | HTTP | 8095 | 角色、菜单权限 |
 | 数据服务 | HTTP | 8096 | 数据统计 |
+| A2A 注册中心 | HTTP | 5000 | Agent 注册与发现 |
+| A2A Agents | HTTP | 6001+ | 每模块一个（course/trade/user/...） |
+
+> 注册中心与本地 Agents 由 `aigc-api` 默认启动；`A2A.StartLocalAgents: false` 时改由 `agentd` 进程提供。
 
 ---
 
@@ -286,10 +306,9 @@ npm run dev
 }
 ```
 
-### AI 对话 (SSE 流式)
+### AI 对话（SSE 流式）
 
 ```bash
-# 流式对话
 curl -N http://localhost:10010/aigc/chat/stream \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer <token>" \
@@ -299,13 +318,26 @@ curl -N http://localhost:10010/aigc/chat/stream \
   }'
 ```
 
+### A2A 主编排
+
+```bash
+# 非流式
+curl http://localhost:10010/aigc/a2a/orchestrate \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <token>" \
+  -d '{"question":"帮我查一下课程 123 的详情","conversationId":"demo"}'
+
+# 发现当前在线 Agent
+curl http://localhost:10010/aigc/a2a/registry/agents
+
+# 查看某个 Agent 的 AgentCard（skills 即 MCP 工具列表）
+curl http://localhost:10010/aigc/a2a/registry/agents/course/card
+```
+
 ### 课程查询
 
 ```bash
-# 查询课程列表
 curl http://localhost:10010/course/list?page=1&pageSize=10
-
-# 查询课程详情
 curl http://localhost:10010/course/123
 ```
 
@@ -317,6 +349,7 @@ curl http://localhost:10010/course/123
 |------|------|------|
 | `/` | 首页 | 推荐课程、热门分类 |
 | `/chat` | AI 对话 | 智能问答、会话管理 |
+| `/agents` | Agent 中心 | 注册中心发现、AgentCard 与工具展示 |
 | `/course` | 课程中心 | 课程列表、筛选 |
 
 ---
@@ -326,27 +359,35 @@ curl http://localhost:10010/course/123
 ### 后端开发
 
 ```bash
-# 代码编译检查
+# 编译检查
 go build ./...
 
-# 运行测试
-go test ./...
+# A2A / MCP 相关测试
+go test ./app/aigc/...
 
-# 生成 Protobuf 代码
-protoc --go_out=. --go-grpc_out=. proto/user.proto
+# 全量测试
+go test ./...
 ```
+
+### 生成 Protobuf 代码
+
+项目 proto 位于 `rpc/<module>/<module>.proto`，需使用 `paths=source_relative`：
+
+```bash
+# 示例：auth
+protoc --go_out=. --go_opt=paths=source_relative \
+       --go-grpc_out=. --go-grpc_opt=paths=source_relative \
+       --proto_path=. rpc/auth/auth.proto
+```
+
+> **注意**：`rpc/auth/auth.proto` 必须保留 `source_relative` 的注册路径（`rpc/auth/auth.proto`），
+> 否则会与 `go.etcd.io/etcd/api/v3/authpb` 的同名 `auth.proto` 冲突并在启动时 panic。
 
 ### 前端开发
 
 ```bash
-# 类型检查
-npm run build  # 包含 vue-tsc 检查
-
-# 开发模式
-npm run dev
-
-# 生产构建
-npm run build
+npm run dev      # 开发模式
+npm run build    # 生产构建（含 vue-tsc 类型检查）
 ```
 
 ---
@@ -356,7 +397,10 @@ npm run build
 1. **Go 环境变量**：国内网络需要设置 `GOSUMDB=off` 和 `GOPROXY=https://goproxy.cn,direct`
 2. **API Key**：AI 功能需要配置通义千问 API Key（阿里云百炼平台申请）
 3. **数据库**：首次启动需先执行 SQL 建表脚本
-4. **端口冲突**：确保各服务端口未被占用
+4. **A2A 端口**：注册中心 `5000`、Agents `6001+`，确保未被占用
+5. **多进程部署**：`A2A.StartLocalAgents=false` 后用 `agentd` 按模块启动
+6. **auth.proto 冲突**：重新生成代码时务必使用 `paths=source_relative`（见上）
+7. **源码导读**：`tjxt-go/docs/从0到1源码阅读指南.md`（AI 部分重点看第 20-21 章）
 
 ---
 
