@@ -7,12 +7,13 @@ import (
 	"strings"
 
 	"tjxt/app/aigc/a2a"
+	a2askill "tjxt/app/aigc/skill"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
 
-// Executor A2A Agent 执行器：LLM 自主选择本 Agent 的工具完成请求（对齐 base_executor.py）
+// Executor A2A Agent 执行器：LLM 自主选择工具（原生 RPC 工具 + 真实 MCP 工具）
 type Executor struct {
 	agent        *a2a.BaseAgent
 	chatModel    model.ToolCallingChatModel
@@ -28,11 +29,17 @@ func (e *Executor) Run(ctx context.Context, text string) string {
 	if e.chatModel == nil {
 		return "Agent 大模型未配置"
 	}
-	specs := e.agent.Specs()
+	nativeCatalog := buildCatalog(e.agent.Specs())
+	mcpCatalog, mcpCount := buildMCPCatalog()
 
-	catalog := buildCatalog(specs)
+	hint := ""
+	if mcpCount > 0 {
+		hint = "\n可调用外部 MCP 工具时，skill 用 \"服务器:工具名\" 形式（见上方 MCP 列表）。"
+	}
 	planPrompt := fmt.Sprintf(`你是天机学堂「%s」的能力执行规划器。
-可用工具：
+原生工具：
+%s
+外部 MCP 工具：
 %s
 用户请求：%s
 
@@ -40,9 +47,7 @@ func (e *Executor) Run(ctx context.Context, text string) string {
 {"action":"call","skill":"工具名","params":{...}}
 或不需要工具时：
 {"action":"answer"}
-
-规则：只能使用上面列出的工具；参数名必须匹配。
-注意：是否需要确认由系统判断，你只负责选择工具与参数。`, e.agent.Description(), catalog, text)
+规则：只能使用上面列出的工具；参数名匹配 schema。%s`, e.agent.Description(), nativeCatalog, mcpCatalog, text, hint)
 
 	planResp, err := e.chatModel.Generate(ctx, []*schema.Message{
 		schema.SystemMessage("你是一个只输出 JSON 的工具规划器。"),
@@ -58,6 +63,11 @@ func (e *Executor) Run(ctx context.Context, text string) string {
 	}
 	if !parseJSON(planResp.Content, &plan) || plan.Action != "call" || plan.Skill == "" {
 		return e.answer(ctx, text)
+	}
+
+	// 外部 MCP 工具：skill = "server:tool"
+	if strings.Contains(plan.Skill, ":") {
+		return e.runMCP(ctx, text, plan.Skill, plan.Params)
 	}
 
 	confirm := strings.Contains(text, "确认") || strings.Contains(text, "确定")
@@ -88,6 +98,26 @@ func (e *Executor) Run(ctx context.Context, text string) string {
 	return e.answer(ctx, fmt.Sprintf("工具「%s」返回结果：\n%s\n请据此用简洁中文回答用户原问题：%s", plan.Skill, string(data), text))
 }
 
+func (e *Executor) runMCP(ctx context.Context, text, skill string, params map[string]any) string {
+	reg := a2askill.GetMCPRegistry()
+	if reg == nil {
+		return "未配置 MCP 工具服务器。"
+	}
+	parts := strings.SplitN(skill, ":", 2)
+	if len(parts) != 2 {
+		return "MCP 工具名格式错误（应为 server:tool）。"
+	}
+	if params == nil {
+		params = map[string]any{}
+	}
+	result, err := reg.CallTool(ctx, parts[0], parts[1], params)
+	if err != nil {
+		return "MCP 工具调用失败：" + err.Error()
+	}
+	data, _ := json.Marshal(result)
+	return e.answer(ctx, fmt.Sprintf("MCP 工具「%s」返回结果：\n%s\n请据此用简洁中文回答用户原问题：%s", skill, string(data), text))
+}
+
 func (e *Executor) answer(ctx context.Context, user string) string {
 	prompt := e.systemPrompt
 	if prompt == "" {
@@ -109,9 +139,26 @@ func buildCatalog(specs map[string]*a2a.ToolSpec) string {
 		sb.WriteString(fmt.Sprintf("- %s: %s（必填: %v）\n", spec.Name, spec.Description, spec.Required))
 	}
 	if sb.Len() == 0 {
-		return "无可用工具\n"
+		return "无\n"
 	}
 	return sb.String()
+}
+
+func buildMCPCatalog() (string, int) {
+	reg := a2askill.GetMCPRegistry()
+	if reg == nil {
+		return "无\n", 0
+	}
+	tools := reg.GetAllTools()
+	if len(tools) == 0 {
+		return "无\n", 0
+	}
+	var sb strings.Builder
+	for _, t := range tools {
+		schemaJSON, _ := json.Marshal(t.InputSchema)
+		sb.WriteString(fmt.Sprintf("- %s:%s: %s inputSchema=%s\n", t.Server, t.Name, t.Description, string(schemaJSON)))
+	}
+	return sb.String(), len(tools)
 }
 
 func parseJSON(content string, out any) bool {
