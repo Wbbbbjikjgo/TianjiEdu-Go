@@ -6,22 +6,22 @@ import (
 	"fmt"
 	"strings"
 
-	"tjxt/app/aigc/a2a"
+	"tjxt/app/aigc/core"
 	a2askill "tjxt/app/aigc/skill"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
 
-// Executor A2A Agent 执行器：LLM 自主选择工具（原生 RPC 工具 + 真实 MCP 工具）
+// Executor A2A Agent 执行器：LLM 通过 MCP 协议获取并调用工具（本模块 MCP + 外部 MCP）
 type Executor struct {
-	agent        *a2a.BaseAgent
+	client       core.ToolClient
 	chatModel    model.ToolCallingChatModel
 	systemPrompt string
 }
 
-func NewExecutor(agent *a2a.BaseAgent, chatModel model.ToolCallingChatModel, systemPrompt string) *Executor {
-	return &Executor{agent: agent, chatModel: chatModel, systemPrompt: systemPrompt}
+func NewExecutor(client core.ToolClient, chatModel model.ToolCallingChatModel, systemPrompt string) *Executor {
+	return &Executor{client: client, chatModel: chatModel, systemPrompt: systemPrompt}
 }
 
 // Run 处理一段文本，返回最终回答
@@ -29,15 +29,16 @@ func (e *Executor) Run(ctx context.Context, text string) string {
 	if e.chatModel == nil {
 		return "Agent 大模型未配置"
 	}
-	nativeCatalog := buildCatalog(e.agent.Specs())
-	mcpCatalog, mcpCount := buildMCPCatalog()
+	tools, _ := e.client.ListTools(ctx)
+	moduleCatalog := buildToolCatalog(tools)
+	extCatalog, extCount := buildExternalMCPCatalog()
 
 	hint := ""
-	if mcpCount > 0 {
-		hint = "\n可调用外部 MCP 工具时，skill 用 \"服务器:工具名\" 形式（见上方 MCP 列表）。"
+	if extCount > 0 {
+		hint = "\n外部 MCP 工具的 skill 用 \"服务器:工具名\"，见上方外部 MCP 列表。"
 	}
 	planPrompt := fmt.Sprintf(`你是天机学堂「%s」的能力执行规划器。
-原生工具：
+本模块 MCP 工具：
 %s
 外部 MCP 工具：
 %s
@@ -47,7 +48,7 @@ func (e *Executor) Run(ctx context.Context, text string) string {
 {"action":"call","skill":"工具名","params":{...}}
 或不需要工具时：
 {"action":"answer"}
-规则：只能使用上面列出的工具；参数名匹配 schema。%s`, e.agent.Description(), nativeCatalog, mcpCatalog, text, hint)
+规则：只能使用上面列出的工具；参数名匹配 schema。%s`, e.moduleName(tools), moduleCatalog, extCatalog, text, hint)
 
 	planResp, err := e.chatModel.Generate(ctx, []*schema.Message{
 		schema.SystemMessage("你是一个只输出 JSON 的工具规划器。"),
@@ -65,43 +66,39 @@ func (e *Executor) Run(ctx context.Context, text string) string {
 		return e.answer(ctx, text)
 	}
 
-	// 外部 MCP 工具：skill = "server:tool"
+	// 外部 MCP：skill = "server:tool"
 	if strings.Contains(plan.Skill, ":") {
-		return e.runMCP(ctx, text, plan.Skill, plan.Params)
+		return e.runExternalMCP(ctx, text, plan.Skill, plan.Params)
 	}
 
-	confirm := strings.Contains(text, "确认") || strings.Contains(text, "确定")
-	res := e.agent.HandleTask(ctx, a2a.Task{Skill: plan.Skill, Parameters: plan.Params, Confirm: confirm})
-	if res.NeedConfirm {
-		if res.Message != "" {
-			return res.Message
-		}
-		return "该操作需要确认后才能执行（回复“确认”）。"
+	// 本模块 MCP 工具
+	res, err := e.client.CallTool(ctx, plan.Skill, plan.Params)
+	if err != nil {
+		return "执行失败：" + err.Error()
 	}
-	if len(res.MissingSlots) > 0 {
-		if res.Message != "" {
-			return res.Message
+	if m, ok := res.(map[string]any); ok {
+		if _, ok := m["__interrupt"]; ok {
+			if msg, _ := m["message"].(string); strings.TrimSpace(msg) != "" {
+				return msg
+			}
+			return "该操作需要补充信息或确认。"
 		}
-		return "缺少参数，请补充。"
 	}
-	if !res.Success {
-		if res.Message != "" {
-			return res.Message
-		}
-		if res.Error != "" {
-			return "执行失败：" + res.Error
-		}
-		return "执行失败，请稍后重试。"
-	}
-
-	data, _ := json.Marshal(res.Data)
-	return e.answer(ctx, fmt.Sprintf("工具「%s」返回结果：\n%s\n请据此用简洁中文回答用户原问题：%s", plan.Skill, string(data), text))
+	data, _ := json.Marshal(res)
+	return e.answer(ctx, fmt.Sprintf("MCP 工具「%s」返回结果：\n%s\n请据此用简洁中文回答用户原问题：%s", plan.Skill, string(data), text))
 }
 
-func (e *Executor) runMCP(ctx context.Context, text, skill string, params map[string]any) string {
+func (e *Executor) moduleName(tools []core.MCPTool) string {
+	if len(tools) > 0 {
+		return tools[0].Server
+	}
+	return "agent"
+}
+
+func (e *Executor) runExternalMCP(ctx context.Context, text, skill string, params map[string]any) string {
 	reg := a2askill.GetMCPRegistry()
 	if reg == nil {
-		return "未配置 MCP 工具服务器。"
+		return "未配置外部 MCP 工具服务器。"
 	}
 	parts := strings.SplitN(skill, ":", 2)
 	if len(parts) != 2 {
@@ -115,7 +112,7 @@ func (e *Executor) runMCP(ctx context.Context, text, skill string, params map[st
 		return "MCP 工具调用失败：" + err.Error()
 	}
 	data, _ := json.Marshal(result)
-	return e.answer(ctx, fmt.Sprintf("MCP 工具「%s」返回结果：\n%s\n请据此用简洁中文回答用户原问题：%s", skill, string(data), text))
+	return e.answer(ctx, fmt.Sprintf("外部 MCP 工具「%s」返回结果：\n%s\n请据此用简洁中文回答用户原问题：%s", skill, string(data), text))
 }
 
 func (e *Executor) answer(ctx context.Context, user string) string {
@@ -133,10 +130,10 @@ func (e *Executor) answer(ctx context.Context, user string) string {
 	return resp.Content
 }
 
-func buildCatalog(specs map[string]*a2a.ToolSpec) string {
+func buildToolCatalog(tools []core.MCPTool) string {
 	var sb strings.Builder
-	for _, spec := range specs {
-		sb.WriteString(fmt.Sprintf("- %s: %s（必填: %v）\n", spec.Name, spec.Description, spec.Required))
+	for _, t := range tools {
+		sb.WriteString(fmt.Sprintf("- %s: %s（inputSchema=%v）\n", t.Name, t.Description, t.InputSchema))
 	}
 	if sb.Len() == 0 {
 		return "无\n"
@@ -144,7 +141,7 @@ func buildCatalog(specs map[string]*a2a.ToolSpec) string {
 	return sb.String()
 }
 
-func buildMCPCatalog() (string, int) {
+func buildExternalMCPCatalog() (string, int) {
 	reg := a2askill.GetMCPRegistry()
 	if reg == nil {
 		return "无\n", 0

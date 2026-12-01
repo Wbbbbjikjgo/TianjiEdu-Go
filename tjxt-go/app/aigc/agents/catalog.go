@@ -2,9 +2,12 @@ package agents
 
 import (
 	"fmt"
+	"sort"
 	"time"
 
 	"tjxt/app/aigc/a2a"
+	"tjxt/app/aigc/core"
+	"tjxt/app/aigc/mcp_servers"
 	"tjxt/app/aigc/registry"
 
 	"github.com/cloudwego/eino/components/model"
@@ -16,24 +19,29 @@ type Started struct {
 	Reporter *registry.Reporter
 }
 
-// StartAll 把 a2a.Runtime 里的每个模块 Agent 暴露成独立 A2A HTTP 服务，并注册到注册中心。
-// 返回按 agent key 索引的静态 URL 映射，供 orchestrator 静态回退使用。
+// StartAll 为每个模块构建 MCP Server + 独立 A2A HTTP Agent，并注册到注册中心。
 func StartAll(runtime *a2a.Runtime, chatModel model.ToolCallingChatModel, host, registryURL string, basePort int, heartbeat time.Duration) ([]*Started, map[string]string) {
-	names := runtime.Registry.Names()
+	servers := mcp_servers.BuildModuleServers(runtime)
+	names := make([]string, 0, len(servers))
+	for name := range servers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
 	started := make([]*Started, 0, len(names))
 	urls := make(map[string]string, len(names))
 
 	for i, key := range names {
-		agent, ok := runtime.Registry.Get(key)
-		if !ok {
-			continue
-		}
+		mcpServer := servers[key]
+		client := core.NewInProcessMCPClient(mcpServer)
+
 		port := basePort + i
 		addr := fmt.Sprintf("%s:%d", host, port)
 		url := fmt.Sprintf("http://%s:%d", host, port)
 
-		card := buildCard(key, agent, url)
-		executor := NewExecutor(agent, chatModel, card.Description)
+		card := buildCard(key, mcpServer, url)
+		systemPrompt := fmt.Sprintf("你是天机学堂的「%s」。请通过可用的 MCP 工具获取真实数据后用简洁中文回答，不要编造；缺少信息时向用户询问。", mcpServer.Description())
+		executor := NewExecutor(client, chatModel, systemPrompt)
 		server := NewServer(card, executor, addr)
 		server.Start()
 
@@ -52,23 +60,22 @@ func StartAll(runtime *a2a.Runtime, chatModel model.ToolCallingChatModel, host, 
 	return started, urls
 }
 
-func buildCard(key string, agent *a2a.BaseAgent, url string) AgentCard {
-	specs := agent.Specs()
-	skills := make([]Skill, 0, len(specs))
-	for _, spec := range specs {
+func buildCard(key string, srv *mcp_servers.Server, url string) AgentCard {
+	descs := srv.ListTools()
+	skills := make([]Skill, 0, len(descs))
+	for _, d := range descs {
 		skills = append(skills, Skill{
-			ID:          spec.Name,
-			Name:        spec.Name,
-			Description: spec.Description,
-			Tags:        spec.Tags,
+			ID:          d.Name,
+			Name:        d.Name,
+			Description: d.Description,
+			Tags:        []string{key},
 		})
 	}
-	desc := agent.Description()
 	return AgentCard{
 		Name:               key,
-		Description:        desc,
+		Description:        srv.Description(),
 		URL:                url,
-		Version:            agent.Version(),
+		Version:            "1.0.0",
 		DefaultInputModes:  []string{"text"},
 		DefaultOutputModes: []string{"text"},
 		Capabilities:       map[string]any{"streaming": false},
