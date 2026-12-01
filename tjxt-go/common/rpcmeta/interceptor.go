@@ -1,4 +1,9 @@
 // Package rpcmeta 通过 gRPC metadata 透传用户与请求标识（对应 Java FeignRelayUserInterceptor）。
+// 服务A 收到请求，ctx 里有 userId=123
+//
+//	↓ 服务A 调用 服务B（gRPC）
+//	↓ 如果什么都不做，服务B 的 ctx 里没有 userId，丢失了
+//	↓ 这段代码负责：调用前把 userId 塞进 metadata → 服务B 收到后还原到 ctx
 package rpcmeta
 
 import (

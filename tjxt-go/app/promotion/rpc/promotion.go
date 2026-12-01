@@ -7,7 +7,6 @@ import (
 	"tjxt/app/promotion/rpc/internal/config"
 	"tjxt/app/promotion/rpc/internal/logic"
 	"tjxt/app/promotion/rpc/internal/svc"
-	"tjxt/pkg/nacos"
 	pb "tjxt/rpc/promotion"
 
 	"github.com/zeromicro/go-zero/core/conf"
@@ -34,18 +33,6 @@ func main() {
 	defer server.Stop()
 
 	fmt.Printf("Promotion RPC服务启动在端口 %s\n", c.ListenOn)
-
-	nc, err := nacos.NewNamingClient(c.Nacos)
-	if err != nil {
-		fmt.Printf("创建 Nacos 客户端失败: %v\n", err)
-	} else {
-		nacos.RegisterAndDeregister(nc, nacos.RegisterParams{
-			ServiceName: c.Name,
-			Port:        9093,
-			Group:       c.Nacos.Group,
-			Metadata:    map[string]string{"type": "rpc"},
-		})
-	}
 
 	server.Start()
 }

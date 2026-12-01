@@ -8,6 +8,7 @@ import (
 	"github.com/zeromicro/go-zero/zrpc"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"tjxt/common/rpcmeta"
 )
 
 type ServiceContext struct {
@@ -28,7 +29,7 @@ func NewServiceContext(c config.Config) *ServiceContext {
 	}
 
 	if c.UserRpc.Target != "" {
-		client, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.UserRpc.Target, NonBlock: true})
+		client, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.UserRpc.Target, NonBlock: true}, zrpc.WithUnaryClientInterceptor(rpcmeta.UnaryClientInterceptor))
 		if err != nil {
 			logx.Errorf("连接 User RPC 失败: %v", err)
 		} else {

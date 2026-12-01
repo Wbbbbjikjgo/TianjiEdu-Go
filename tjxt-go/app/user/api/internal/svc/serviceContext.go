@@ -11,6 +11,7 @@ import (
 	"github.com/zeromicro/go-zero/zrpc"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"tjxt/common/rpcmeta"
 )
 
 type ServiceContext struct {
@@ -66,5 +67,5 @@ func NewServiceContext(c config.Config) *ServiceContext {
 }
 
 func newRpcClient(target string) (zrpc.Client, error) {
-	return zrpc.NewClient(zrpc.RpcClientConf{Target: target, NonBlock: true})
+	return zrpc.NewClient(zrpc.RpcClientConf{Target: target, NonBlock: true}, zrpc.WithUnaryClientInterceptor(rpcmeta.UnaryClientInterceptor))
 }

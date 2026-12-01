@@ -18,6 +18,7 @@ import (
 	"github.com/zeromicro/go-zero/zrpc"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"tjxt/common/rpcmeta"
 )
 
 type Config struct {
@@ -50,7 +51,7 @@ func main() {
 
 	var courseRpc pbCourse.CourseServiceClient
 	if c.CourseRpc.Target != "" {
-		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.CourseRpc.Target, NonBlock: true}); err != nil {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.CourseRpc.Target, NonBlock: true}, zrpc.WithUnaryClientInterceptor(rpcmeta.UnaryClientInterceptor)); err != nil {
 			logx.Errorf("连接 Course RPC 失败: %v", err)
 		} else {
 			courseRpc = pbCourse.NewCourseServiceClient(cli.Conn())

@@ -16,6 +16,7 @@ Redis:
   Key: user
 
 UserRpc:
+#Target: "nacos://192.168.1.100:8848/user.rpc
   Target: localhost:9082
 TradeRpc:
   Target: localhost:9087

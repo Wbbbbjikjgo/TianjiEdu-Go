@@ -21,6 +21,7 @@ import (
 	"github.com/zeromicro/go-zero/zrpc"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"tjxt/common/rpcmeta"
 )
 
 type Config struct {
@@ -68,7 +69,7 @@ func main() {
 
 	var courseRpc pbCourse.CourseServiceClient
 	if c.CourseRpc.Target != "" {
-		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.CourseRpc.Target, NonBlock: true}); err != nil {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.CourseRpc.Target, NonBlock: true}, zrpc.WithUnaryClientInterceptor(rpcmeta.UnaryClientInterceptor)); err != nil {
 			logx.Errorf("连接 Course RPC 失败: %v", err)
 		} else {
 			courseRpc = pbCourse.NewCourseServiceClient(cli.Conn())
@@ -76,7 +77,7 @@ func main() {
 	}
 	var userRpc pbUser.UserServiceClient
 	if c.UserRpc.Target != "" {
-		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.UserRpc.Target, NonBlock: true}); err != nil {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.UserRpc.Target, NonBlock: true}, zrpc.WithUnaryClientInterceptor(rpcmeta.UnaryClientInterceptor)); err != nil {
 			logx.Errorf("连接 User RPC 失败: %v", err)
 		} else {
 			userRpc = pbUser.NewUserServiceClient(cli.Conn())
@@ -84,7 +85,7 @@ func main() {
 	}
 	var remarkRpc pbRemark.RemarkServiceClient
 	if c.RemarkRpc.Target != "" {
-		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.RemarkRpc.Target, NonBlock: true}); err != nil {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.RemarkRpc.Target, NonBlock: true}, zrpc.WithUnaryClientInterceptor(rpcmeta.UnaryClientInterceptor)); err != nil {
 			logx.Errorf("连接 Remark RPC 失败: %v", err)
 		} else {
 			remarkRpc = pbRemark.NewRemarkServiceClient(cli.Conn())
@@ -93,7 +94,7 @@ func main() {
 
 	var aigcRpc pbAigc.AigcServiceClient
 	if c.Aigc.Target != "" {
-		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.Aigc.Target, NonBlock: true}); err != nil {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.Aigc.Target, NonBlock: true}, zrpc.WithUnaryClientInterceptor(rpcmeta.UnaryClientInterceptor)); err != nil {
 			logx.Errorf("连接 Aigc RPC 失败: %v", err)
 		} else {
 			aigcRpc = pbAigc.NewAigcServiceClient(cli.Conn())
@@ -102,7 +103,7 @@ func main() {
 
 	var searchRpc pbSearch.SearchServiceClient
 	if c.SearchRpc.Target != "" {
-		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.SearchRpc.Target, NonBlock: true}); err != nil {
+		if cli, err := zrpc.NewClient(zrpc.RpcClientConf{Target: c.SearchRpc.Target, NonBlock: true}, zrpc.WithUnaryClientInterceptor(rpcmeta.UnaryClientInterceptor)); err != nil {
 			logx.Errorf("连接 Search RPC 失败: %v", err)
 		} else {
 			searchRpc = pbSearch.NewSearchServiceClient(cli.Conn())
