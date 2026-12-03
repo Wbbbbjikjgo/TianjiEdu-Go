@@ -56,6 +56,9 @@ func (r *Registry) ModuleTools(module string) []tool.BaseTool {
 	return out
 }
 
+// RoutesOfModule 返回某模块的全部路由。
+func (r *Registry) RoutesOfModule(module string) []Route { return r.byModule[module] }
+
 // Route 按工具名查路由。
 func (r *Registry) Route(toolName string) (Route, bool) {
 	t, ok := r.tools[toolName]

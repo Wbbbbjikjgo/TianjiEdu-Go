@@ -253,23 +253,6 @@ func (m *Manager) Get(name string) (*Skill, bool) {
 	return s, ok
 }
 
-// Delete 删除技能（删除整个目录）
-func (m *Manager) Delete(name string) error {
-	m.mu.Lock()
-	s, ok := m.skills[name]
-	if ok {
-		os.RemoveAll(s.DirPath)
-		delete(m.skills, name)
-	}
-	m.mu.Unlock()
-	if !ok {
-		return fmt.Errorf("技能不存在: %s", name)
-	}
-	m.clearEmbedCache()
-	logx.Infof("[Skill] 删除技能: %s", name)
-	return nil
-}
-
 // ===== 辅助函数 =====
 
 func extractDescription(content string) string {

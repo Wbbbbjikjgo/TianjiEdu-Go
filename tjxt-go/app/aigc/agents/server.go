@@ -21,9 +21,6 @@ func NewServer(card AgentCard, executor *Executor, addr string) *Server {
 	return &Server{card: card, executor: executor, addr: addr}
 }
 
-func (s *Server) Card() AgentCard { return s.card }
-func (s *Server) Addr() string    { return s.addr }
-
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/agent-card.json", func(w http.ResponseWriter, r *http.Request) {

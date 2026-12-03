@@ -15,8 +15,6 @@ const sessionKeyPrefix = "tianji:a2a:session:"
 type Session struct {
 	ID           string           `json:"id"`
 	Intent       string           `json:"intent"`
-	Agent        string           `json:"agent"`
-	Skill        string           `json:"skill"`
 	Slots        map[string]any   `json:"slots"`
 	Missing      []string         `json:"missing"`
 	Pending      bool             `json:"pending"`
@@ -79,13 +77,6 @@ func (c *ContextManager) GetOrCreate(id string) *Session {
 	s := &Session{ID: id, Slots: make(map[string]any)}
 	c.sessions[id] = s
 	return s
-}
-
-func (c *ContextManager) Get(id string) (*Session, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s, ok := c.sessions[id]
-	return s, ok
 }
 
 func (c *ContextManager) Save(s *Session) {

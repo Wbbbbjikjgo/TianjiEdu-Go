@@ -8,6 +8,7 @@ import (
 
 	"tjxt/app/aigc/apitools"
 	"tjxt/app/aigc/core"
+	"tjxt/app/aigc/moduleagents"
 	"tjxt/app/aigc/skill"
 
 	"github.com/cloudwego/eino/components/model"
@@ -230,7 +231,7 @@ func TestExternalMCPAgentToolInfo(t *testing.T) {
 // 模块 Agent 的提示词里必须注入该模块全部工具的全名（且不混入其它模块）。
 func TestModuleToolCatalog(t *testing.T) {
 	main, _ := newChain(t)
-	cat := main.moduleToolCatalog("course")
+	cat := moduleagents.ToolCatalog(main.tools, "course")
 	if !strings.Contains(cat, "course_GET_courses_page") || !strings.Contains(cat, "course_GET_courses_baseInfo_id") {
 		t.Fatalf("course catalog should contain full tool names:\n%s", cat)
 	}

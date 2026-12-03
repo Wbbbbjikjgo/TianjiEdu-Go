@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"tjxt/app/aigc/a2a"
 	"tjxt/app/aigc/agents"
 	"tjxt/app/aigc/api/internal/config"
 	"tjxt/app/aigc/apitools"
@@ -63,8 +62,6 @@ type ServiceContext struct {
 	RemarkRpc    pbRemark.RemarkServiceClient
 	MessageRpc   pbMessage.MessageServiceClient
 	AuthRpc      pbAuth.AuthServiceClient
-	// A2A 多智能体运行时（工具/意图底层）
-	A2A *a2a.Runtime
 	// APITools 后端各模块 API 工具目录
 	APITools *apitools.Registry
 	// 主 Agent 编排（发现远程 Agent + A2A 调用）
@@ -239,9 +236,6 @@ func NewServiceContextWithOptions(c config.Config, opt Options) *ServiceContext 
 		}
 	}
 
-	// ===== A2A 多智能体运行时（每个模块一个 Agent，其工具=该模块所有 API）=====
-	runtime := a2a.BuildRuntime(apiExec, fmt.Sprintf("http://localhost:%d", c.Port))
-
 	// 知识库作为额外工具交给主 Agent（保留 RAG 能力）
 	var extraTools []tool.BaseTool
 	if ragPipeline != nil {
@@ -311,7 +305,7 @@ func NewServiceContextWithOptions(c config.Config, opt Options) *ServiceContext 
 		if port <= 0 {
 			port = c.A2A.AgentBasePort
 		}
-		if _, _, ok := agents.StartOne(runtime, chatModel, opt.StandaloneAgent, a2aHost, port, registryURL, heartbeat); !ok {
+		if _, _, ok := agents.StartOne(apiTools, chatModel, opt.StandaloneAgent, a2aHost, port, registryURL, heartbeat); !ok {
 			panic("未知 Agent: " + opt.StandaloneAgent)
 		}
 		logx.Infof("独立 Agent [%s] 启动在 %s:%d（注册中心 %s）", opt.StandaloneAgent, a2aHost, port, registryURL)
@@ -319,7 +313,7 @@ func NewServiceContextWithOptions(c config.Config, opt Options) *ServiceContext 
 			Config: c, MongoDB: db, DB: gormDB, ChatModel: chatModel, RedisMem: redisMem,
 			SearchRpc: searchRpc, CourseRpc: courseRpc, TradeRpc: tradeRpc, UserRpc: userRpc,
 			LearningRpc: learningRpc, ExamRpc: examRpc, PromotionRpc: promotionRpc, RemarkRpc: remarkRpc,
-			MessageRpc: messageRpc, AuthRpc: authRpc, A2A: runtime, APITools: apiTools, RAGPipeline: ragPipeline,
+			MessageRpc: messageRpc, AuthRpc: authRpc, APITools: apiTools, RAGPipeline: ragPipeline,
 		}
 	}
 
@@ -328,7 +322,7 @@ func NewServiceContextWithOptions(c config.Config, opt Options) *ServiceContext 
 	regServer.Start(fmt.Sprintf("%s:%d", a2aHost, c.A2A.RegistryPort))
 	var agentURLs map[string]string
 	if c.A2A.StartLocalAgents {
-		_, agentURLs = agents.StartAll(runtime, chatModel, a2aHost, registryURL, c.A2A.AgentBasePort, heartbeat)
+		_, agentURLs = agents.StartAll(apiTools, chatModel, a2aHost, registryURL, c.A2A.AgentBasePort, heartbeat)
 	} else {
 		// Agent 由独立 agentd 进程提供，静态回退为空，完全依赖注册中心发现
 		agentURLs = map[string]string{}
@@ -340,6 +334,7 @@ func NewServiceContextWithOptions(c config.Config, opt Options) *ServiceContext 
 		Skills:     skill.GetManager(),
 		MCP:        skill.GetMCPRegistry(),
 		Context:    core.NewRedisContextManager(rdb, 30*time.Minute),
+		Directory:  directory,
 		Persist:    persistFn,
 		ExtraTools: extraTools,
 	})
@@ -348,10 +343,12 @@ func NewServiceContextWithOptions(c config.Config, opt Options) *ServiceContext 
 	if nc, err := nacos.NewNamingClient(c.Nacos); err != nil {
 		logx.Errorf("A2A Agent 注册 Nacos 失败: %v", err)
 	} else {
-		for _, item := range runtime.Registry.List() {
-			name, _ := item["name"].(string)
+		for _, name := range apiTools.Modules() {
 			url := agentURLs[name]
-			skills, _ := item["skills"].([]string)
+			skills := make([]string, 0)
+			for _, rt := range apiTools.RoutesOfModule(name) {
+				skills = append(skills, rt.ToolName)
+			}
 			nacos.RegisterAndDeregister(nc, nacos.RegisterParams{
 				ServiceName: "a2a-agent-" + name,
 				Port:        uint64(c.Port),
@@ -377,7 +374,6 @@ func NewServiceContextWithOptions(c config.Config, opt Options) *ServiceContext 
 		RemarkRpc:    remarkRpc,
 		MessageRpc:   messageRpc,
 		AuthRpc:      authRpc,
-		A2A:          runtime,
 		APITools:     apiTools,
 		Orchestrator: mainAgent,
 		A2ADirectory: directory,

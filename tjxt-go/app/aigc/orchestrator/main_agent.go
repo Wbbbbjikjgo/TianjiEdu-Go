@@ -56,6 +56,7 @@ type MainAgentConfig struct {
 	Skills     *skill.Manager
 	MCP        *skill.MCPRegistry
 	Context    *core.ContextManager
+	Directory  *Directory // Agent 注册中心发现（按 URL 直接调用模块 Agent）
 	Persist    func(convId, question, answer string)
 	ExtraTools []tool.BaseTool // 额外工具（如知识库 RAG、Markdown）
 }
@@ -67,6 +68,7 @@ type MainAgent struct {
 	skills      *skill.Manager
 	mcp         *skill.MCPRegistry
 	ctxmgr      *core.ContextManager
+	dir         *Directory
 	intentAgent *IntentSlotAgent
 	Persist     func(convId, question, answer string)
 	extra       []tool.BaseTool
@@ -91,6 +93,7 @@ func NewMainAgent(ctx context.Context, cfg MainAgentConfig) *MainAgent {
 		skills:       cfg.Skills,
 		mcp:          cfg.MCP,
 		ctxmgr:       ctxmgr,
+		dir:          cfg.Directory,
 		Persist:      cfg.Persist,
 		extra:        cfg.ExtraTools,
 		moduleAgents: map[string]*moduleTool{},
@@ -112,16 +115,14 @@ func (m *MainAgent) build(ctx context.Context) error {
 		return fmt.Errorf("chatModel/tools 未配置")
 	}
 
-	// 每个后端模块 = 一个显式定义的 Agent（名字/提示词见 package moduleagents）。
+	// 每个后端模块 = 一个显式定义的 Agent。
+	// 这里只登记元信息；真正执行时优先按注册中心里的 URL 直接 HTTP 调用，
+	// 拿不到 URL 时才懒加载进程内 eino ReAct Agent。
 	for _, def := range moduleagents.All() {
 		if len(m.tools.ModuleTools(def.Key)) == 0 {
 			continue
 		}
-		mt, err := m.buildModuleAgent(ctx, def)
-		if err != nil {
-			return fmt.Errorf("构建模块 %s Agent 失败: %w", def.Key, err)
-		}
-		m.moduleAgents[def.Key] = mt
+		m.moduleAgents[def.Key] = newModuleTool(def, m.tools, m.chatModel, m.dir)
 	}
 
 	// 主 Agent 工具：各模块子 Agent + 技能工具 + 图表 + Markdown + 外部 MCP Agent
@@ -157,63 +158,6 @@ func (m *MainAgent) build(ctx context.Context) error {
 		return fmt.Errorf("构建 eino 编排图失败: %w", err)
 	}
 	return nil
-}
-
-func (m *MainAgent) buildModuleAgent(ctx context.Context, def moduleagents.Definition) (*moduleTool, error) {
-	// 模块 Agent 的工具严格等于「该模块的全部 API」，技能工具只给主 Agent 按需使用。
-	tools := m.tools.ModuleTools(def.Key)
-	// 把该模块「全部工具的全名 + 方法 路径 + 说明 + 必填参数」动态注入提示词，
-	// 保证模型能按全名准确选择工具，且不会与路由目录漂移。
-	persona := def.Prompt +
-		"\n\n本模块可用工具清单（选择工具时必须使用下列「工具全称」，禁止自造或使用简称）:\n" +
-		m.moduleToolCatalog(def.Key) + `
-通用约束：
-- 你必须调用提供给你的工具获取真实数据，禁止编造。
-- 根据每一次工具的真实返回决定下一步，不要一次性盲调所有接口。
-- 写操作（下单/退款/发短信等）属于敏感操作，执行前必须让用户确认。
-- 参数不足时明确说明缺哪些字段，不要编造。用简洁中文总结。`
-
-	agent, err := react.NewAgent(ctx, &react.AgentConfig{
-		ToolCallingModel: m.chatModel,
-		ToolsConfig:      compose.ToolsNodeConfig{Tools: tools},
-		MaxStep:          10,
-		MessageModifier:  react.NewPersonaModifier(persona),
-		GraphName:        "Tianji" + def.Name,
-	})
-	if err != nil {
-		return nil, err
-	}
-	names := make([]string, 0, len(tools))
-	for _, t := range tools {
-		if info, err := t.Info(ctx); err == nil {
-			names = append(names, info.Name)
-		}
-	}
-	return &moduleTool{module: def.Key, def: def, agent: agent, toolNames: names}, nil
-}
-
-// moduleToolCatalog 从同一份路由目录生成某模块「全部工具全名」清单，
-// 注入到模块 Agent 的提示词里，避免手写工具名与代码漂移。
-func (m *MainAgent) moduleToolCatalog(module string) string {
-	var sb strings.Builder
-	for _, rt := range m.tools.Routes() {
-		if rt.Module != module {
-			continue
-		}
-		req := make([]string, 0)
-		for _, p := range rt.Params {
-			if p.Required {
-				req = append(req, p.Name)
-			}
-		}
-		reqStr := "无"
-		if len(req) > 0 {
-			reqStr = strings.Join(req, ",")
-		}
-		sb.WriteString(fmt.Sprintf("- %s | %s %s | %s | 必填:%s\n",
-			rt.ToolName, rt.Method, rt.Path, rt.Summary, reqStr))
-	}
-	return sb.String()
 }
 
 func (m *MainAgent) moduleKeys() []string {
@@ -487,11 +431,26 @@ func (m *MainAgent) general(ctx context.Context, convId string) string {
 
 // ===== 子 Agent / 外部 MCP Agent 作为工具 =====
 
+// moduleTool 是主 Agent 用来调用某模块 Agent 的工具。
+// 优先按注册中心里的 URL 直接 HTTP 调用（A2A message/send）；拿不到 URL 时才懒加载进程内 eino ReAct。
 type moduleTool struct {
 	module    string
 	def       moduleagents.Definition
-	agent     *react.Agent
+	reg       *apitools.Registry
+	cm        model.ToolCallingChatModel
+	dir       *Directory
 	toolNames []string
+
+	once  sync.Once
+	agent *react.Agent
+}
+
+func newModuleTool(def moduleagents.Definition, reg *apitools.Registry, cm model.ToolCallingChatModel, dir *Directory) *moduleTool {
+	names := make([]string, 0)
+	for _, rt := range reg.RoutesOfModule(def.Key) {
+		names = append(names, rt.ToolName)
+	}
+	return &moduleTool{module: def.Key, def: def, reg: reg, cm: cm, dir: dir, toolNames: names}
 }
 
 func (t *moduleTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
@@ -509,6 +468,32 @@ func (t *moduleTool) InvokableRun(ctx context.Context, argumentsInJSON string, o
 	instruction := extractInstruction(argumentsInJSON)
 	if instruction == "" {
 		return "", fmt.Errorf("缺少 instruction")
+	}
+
+	// 1) 需要时按注册中心返回的 URL 直接请求该 Agent
+	if t.dir != nil {
+		if url, ok := t.dir.Resolve(ctx, t.module); ok {
+			uid := apitools.IdentityFrom(ctx).UserID
+			if ans, err := CallA2A(ctx, url, instruction, uid); err == nil && strings.TrimSpace(ans) != "" {
+				return ans, nil
+			} else if err != nil {
+				logx.Infof("[moduleTool] 远程 Agent %s 调用失败，回退进程内: %v", t.module, err)
+			}
+		}
+	}
+
+	// 2) 回退：进程内 eino ReAct（懒加载，避免启动时为每个模块都建一个 Agent）
+	t.once.Do(func() {
+		if t.cm == nil {
+			return
+		}
+		a, err := moduleagents.BuildReact(ctx, t.def, t.reg, t.cm)
+		if err == nil {
+			t.agent = a
+		}
+	})
+	if t.agent == nil {
+		return "", fmt.Errorf("模块 %s Agent 不可用", t.module)
 	}
 	resp, err := t.agent.Generate(ctx, []*schema.Message{schema.UserMessage(instruction)})
 	if err != nil || resp == nil {

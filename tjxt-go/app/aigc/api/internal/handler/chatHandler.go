@@ -197,9 +197,6 @@ func (h *ChatHandler) SkillList(w http.ResponseWriter, r *http.Request) {
 		// 按模块聚合，前端可展示「每个模块 = 一个 Agent，工具=该模块所有接口」
 		result["modules"] = h.svcCtx.APITools.ModulesWithDesc()
 	}
-	if h.svcCtx.A2A != nil {
-		result["agents"] = h.svcCtx.A2A.Registry.List()
-	}
 	if h.svcCtx.Orchestrator != nil {
 		// 每个后端模块 = 一个 Agent（含名字/提示词/工具）
 		result["moduleAgents"] = h.svcCtx.Orchestrator.ModuleAgents()
