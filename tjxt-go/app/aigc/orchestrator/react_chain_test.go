@@ -227,6 +227,18 @@ func TestExternalMCPAgentToolInfo(t *testing.T) {
 	}
 }
 
+// 模块 Agent 的提示词里必须注入该模块全部工具的全名（且不混入其它模块）。
+func TestModuleToolCatalog(t *testing.T) {
+	main, _ := newChain(t)
+	cat := main.moduleToolCatalog("course")
+	if !strings.Contains(cat, "course_GET_courses_page") || !strings.Contains(cat, "course_GET_courses_baseInfo_id") {
+		t.Fatalf("course catalog should contain full tool names:\n%s", cat)
+	}
+	if strings.Contains(cat, "trade_GET_orders_page") {
+		t.Fatalf("course catalog should not contain other module tools:\n%s", cat)
+	}
+}
+
 // SkillAgent 必须作为独立 Agent 存在（按需挑选/下载/加载技能）。
 func TestSkillAgentToolInfo(t *testing.T) {
 	mgr := skill.InitManager(t.TempDir())

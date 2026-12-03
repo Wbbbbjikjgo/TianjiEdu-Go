@@ -162,7 +162,11 @@ func (m *MainAgent) build(ctx context.Context) error {
 func (m *MainAgent) buildModuleAgent(ctx context.Context, def moduleagents.Definition) (*moduleTool, error) {
 	// 模块 Agent 的工具严格等于「该模块的全部 API」，技能工具只给主 Agent 按需使用。
 	tools := m.tools.ModuleTools(def.Key)
-	persona := def.Prompt + `
+	// 把该模块「全部工具的全名 + 方法 路径 + 说明 + 必填参数」动态注入提示词，
+	// 保证模型能按全名准确选择工具，且不会与路由目录漂移。
+	persona := def.Prompt +
+		"\n\n本模块可用工具清单（选择工具时必须使用下列「工具全称」，禁止自造或使用简称）:\n" +
+		m.moduleToolCatalog(def.Key) + `
 通用约束：
 - 你必须调用提供给你的工具获取真实数据，禁止编造。
 - 根据每一次工具的真实返回决定下一步，不要一次性盲调所有接口。
@@ -186,6 +190,30 @@ func (m *MainAgent) buildModuleAgent(ctx context.Context, def moduleagents.Defin
 		}
 	}
 	return &moduleTool{module: def.Key, def: def, agent: agent, toolNames: names}, nil
+}
+
+// moduleToolCatalog 从同一份路由目录生成某模块「全部工具全名」清单，
+// 注入到模块 Agent 的提示词里，避免手写工具名与代码漂移。
+func (m *MainAgent) moduleToolCatalog(module string) string {
+	var sb strings.Builder
+	for _, rt := range m.tools.Routes() {
+		if rt.Module != module {
+			continue
+		}
+		req := make([]string, 0)
+		for _, p := range rt.Params {
+			if p.Required {
+				req = append(req, p.Name)
+			}
+		}
+		reqStr := "无"
+		if len(req) > 0 {
+			reqStr = strings.Join(req, ",")
+		}
+		sb.WriteString(fmt.Sprintf("- %s | %s %s | %s | 必填:%s\n",
+			rt.ToolName, rt.Method, rt.Path, rt.Summary, reqStr))
+	}
+	return sb.String()
 }
 
 func (m *MainAgent) moduleKeys() []string {
