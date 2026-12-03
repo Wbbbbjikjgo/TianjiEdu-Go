@@ -99,7 +99,9 @@ func (s *Server) Handle(ctx context.Context, method string, params json.RawMessa
 		b, _ := json.Marshal(res)
 		return map[string]any{
 			"content": []map[string]any{{"type": "text", "text": string(b)}},
-			"isError": false,
+			// structured 保留原始 Go 类型，供进程内客户端直接使用（标准 MCP 仍是 content 文本）
+			"structured": res,
+			"isError":    false,
 		}, nil
 	default:
 		return nil, &RPCError{Code: -32601, Message: "method not found"}

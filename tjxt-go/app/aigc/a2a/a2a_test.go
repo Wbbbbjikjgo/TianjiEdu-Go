@@ -4,13 +4,13 @@ import (
 	"context"
 	"testing"
 
-	a2askill "tjxt/app/aigc/skill"
+	"tjxt/app/aigc/apitools"
 )
 
 func TestAgentMissingParams(t *testing.T) {
 	a := NewAgent("CourseAgent", "test", "1.0.0")
 	a.Register(&ToolSpec{Name: "get_course_info", Required: []string{"courseId"}}, func(ctx context.Context, p map[string]any) (any, error) {
-		return map[string]any{"courseId": pInt64(p, "courseId")}, nil
+		return map[string]any{"courseId": p["courseId"]}, nil
 	})
 
 	res := a.HandleTask(context.Background(), Task{Skill: "get_course_info", Parameters: map[string]any{}})
@@ -41,27 +41,27 @@ func TestSensitiveRequiresConfirm(t *testing.T) {
 	}
 }
 
-func TestChartAgent(t *testing.T) {
-	reg := NewRegistry()
-	buildChartAgent(reg, "http://x")
-	res := reg.Invoke(context.Background(), "chart", Task{Skill: "generate_chart", Parameters: map[string]any{
-		"chart_type": "bar", "title": "销量", "labels": []any{"A", "B"}, "values": []any{1.0, 2.0},
-	}})
-	if !res.Success {
-		t.Fatalf("chart failed: %+v", res)
+// 每个后端模块 = 一个 Agent，且工具 = 该模块所有 API 路由（mock 执行）。
+func TestBuildRuntimeModuleAgents(t *testing.T) {
+	exec := apitools.NewExecutor("", true) // mock 模式
+	rt := BuildRuntime(exec, "http://localhost:8094")
+	if len(rt.Registry.Names()) < 8 {
+		t.Fatalf("expected many module agents, got %v", rt.Registry.Names())
 	}
-	data, _ := res.Data.(map[string]any)
-	if data["imageUrl"] == "" || data["echarts"] == nil {
-		t.Fatalf("unexpected chart result: %#v", res.Data)
+	course, ok := rt.Registry.Get("course")
+	if !ok {
+		t.Fatal("course agent missing")
 	}
-}
+	if len(course.Specs()) == 0 {
+		t.Fatal("course agent should expose its API routes as tools")
+	}
 
-func TestSkillAgentSync(t *testing.T) {
-	a2askill.InitManager(t.TempDir())
-	reg := NewRegistry()
-	buildSkillAgent(reg, "http://x")
-	res := reg.Invoke(context.Background(), "skill", Task{Skill: "sync_skills", Parameters: map[string]any{}})
+	// 调用一个只读接口，应返回 mock 数据
+	res := rt.Registry.Invoke(context.Background(), "course", Task{
+		Skill:      "course_GET_courses_page",
+		Parameters: map[string]any{"pageNo": 1},
+	})
 	if !res.Success {
-		t.Fatalf("skill sync failed: %+v", res)
+		t.Fatalf("invoke course tool failed: %+v", res)
 	}
 }

@@ -118,3 +118,119 @@ func allNums(text string) []int64 {
 	}
 	return out
 }
+
+// SlotField 前端「补槽弹窗」的字段描述（不是文字提示，而是结构化表单）。
+type SlotField struct {
+	Name     string   `json:"name"`              // 参数名
+	Label    string   `json:"label"`             // 展示名
+	Type     string   `json:"type"`              // string / integer / number / boolean / array
+	Desc     string   `json:"desc,omitempty"`    // 说明
+	Example  string   `json:"example,omitempty"` // 示例值
+	Options  []string `json:"options,omitempty"` // 下拉选项（如有）
+	Required bool     `json:"required"`
+}
+
+// SlotFill 补槽事件：前端据此弹出表单，用户填写后回传，再 interpret → resume。
+type SlotFill struct {
+	Tool    string      `json:"tool"`
+	Module  string      `json:"module"`
+	Summary string      `json:"summary,omitempty"`
+	Fields  []SlotField `json:"fields"`
+	Message string      `json:"message"`
+	// 多意图时可能同时需要补多个工具的参数
+	Fills []ToolSlotFill `json:"fills,omitempty"`
+}
+
+// ToolSlotFill 单个工具需要补充的字段。
+type ToolSlotFill struct {
+	Tool    string      `json:"tool"`
+	Module  string      `json:"module"`
+	Summary string      `json:"summary,omitempty"`
+	Fields  []SlotField `json:"fields"`
+}
+
+// BuildSlotFields 把缺失参数名转成前端可渲染的表单字段。
+func BuildSlotFields(missing []string) []SlotField {
+	fields := make([]SlotField, 0, len(missing))
+	for _, name := range missing {
+		f := SlotField{Name: name, Label: SlotLabel(name), Type: slotType(name), Required: true}
+		switch name {
+		case "courseId":
+			f.Example, f.Desc = "1", "要操作的课程ID"
+		case "courseIds":
+			f.Example, f.Desc = "1,2", "课程ID列表（多个用逗号分隔）"
+		case "orderId":
+			f.Example, f.Desc = "10001", "订单ID"
+		case "couponId", "couponIds":
+			f.Example, f.Desc = "1", "优惠券ID"
+		case "roleId":
+			f.Example, f.Desc = "1", "角色ID"
+		case "userId":
+			f.Example, f.Desc = "1", "用户ID"
+		case "bizIds":
+			f.Example, f.Desc = "1,2", "业务ID列表"
+		case "questionIds":
+			f.Example, f.Desc = "1,2", "题目ID列表"
+		case "keyword":
+			f.Example, f.Desc = "Go", "搜索关键词"
+		case "phone":
+			f.Example, f.Desc = "13800000000", "手机号"
+		case "templateCode":
+			f.Example, f.Desc = "SMS_001", "短信模板编码"
+		case "status":
+			f.Example, f.Desc = "2", "状态码"
+			f.Options = []string{"1 待支付", "2 已支付", "3 已关闭", "4 已完成", "5 已报名", "6 已退款"}
+		}
+		fields = append(fields, f)
+	}
+	return fields
+}
+
+// SlotLabel 参数的中文名。
+func SlotLabel(key string) string {
+	switch key {
+	case "courseId":
+		return "课程ID"
+	case "courseIds":
+		return "课程ID列表"
+	case "orderId":
+		return "订单ID"
+	case "couponId", "couponIds":
+		return "优惠券ID"
+	case "roleId":
+		return "角色ID"
+	case "userId":
+		return "用户ID"
+	case "bizIds":
+		return "业务ID列表"
+	case "questionIds":
+		return "题目ID列表"
+	case "studentIds":
+		return "学生ID列表"
+	case "keyword":
+		return "关键词"
+	case "phone":
+		return "手机号"
+	case "templateCode":
+		return "短信模板编码"
+	case "status":
+		return "状态"
+	case "id":
+		return "ID"
+	case "paymentType":
+		return "支付方式"
+	}
+	return key
+}
+
+func slotType(name string) string {
+	switch name {
+	case "courseId", "orderId", "couponId", "roleId", "userId", "id", "status", "page", "pageNo", "pageSize":
+		return "integer"
+	case "free", "confirm", "approve":
+		return "boolean"
+	case "courseIds", "couponIds", "bizIds", "questionIds", "studentIds", "ids", "phones":
+		return "array"
+	}
+	return "string"
+}

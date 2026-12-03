@@ -9,6 +9,9 @@ Auth:
 
 # AI 模型配置
 AI:
+  # true=使用内置模拟模型，无需任何大模型 API Key 也能跑通 Agent 全链路（演示/自测用）
+  # 生产请设为 false 并配置下方 DashScope.ApiKey
+  Mock: true
   DashScope:
     ApiKey: sk-DASHSCOPE_KEY_REDACTED
     Model: qwen-max
@@ -77,11 +80,41 @@ Nacos:
   LogDir: /tmp/nacos/log
   CacheDir: /tmp/nacos/cache
   LogLevel: info
+# 后端 HTTP API 工具层（Agent 用工具方式调用各模块真实接口）
+# Mock=true 时拦截接口返回模拟数据：无需启动后端、无需 API key 即可跑通 Agent 全链路
+API:
+  Gateway: http://localhost:10010
+  Mock: true
+  Timeout: 20
+
+# 外部 MCP 服务器（标准 mcpServers 配置，来源如 https://mcpmarket.cn/）
+# 说明：这里是「加载外部 MCP 给 Agent 当工具」，与「把本系统后端包装成 MCP」是两回事。
+# key 为服务器名，会以 服务器名__工具名 的形式暴露给 Agent。启动失败只记录日志，不影响服务。
 MCP:
-  server-filesystem: '{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","C:\\agent\\go-天机学堂"]}'
-  server-pdf: '{"command":"npx","args":["-y","@modelcontextprotocol/server-pdf"]}'
-  fetch-server: '{"command":"npx","args":["-y","mcp-fetch-server"]}'
-  server-puppeteer: '{"command":"npx","args":["-y","@modelcontextprotocol/server-puppeteer"],"env":{"PUPPETEER_EXECUTABLE_PATH":"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"}}'
+  # 通用网页抓取（让 Agent 能读取网页内容）
+  fetch:
+    command: uvx
+    args: ["mcp-server-fetch"]
+
+  # 复杂任务的顺序思考（辅助主 Agent 做多步推理）
+  sequential-thinking:
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-sequential-thinking"]
+
+  # 本地文件访问（读取/整理本地技能与课程资料；请改成你的实际目录）
+  filesystem:
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "C:\\agent\\go-天机学堂"]
+
+  # 时间/时区工具
+  time:
+    command: uvx
+    args: ["mcp-server-time"]
+
+  # 金融市场数据（mcpmarket 示例，替换成你的 API KEY 再启用）
+  alphavantage:
+    command: uvx
+    args: ["av-mcp", "YOUR_ALPHAVANTAGE_API_KEY"]
 
 # RAG 知识库配置
 RAG:

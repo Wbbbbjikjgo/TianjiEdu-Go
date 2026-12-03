@@ -12,6 +12,7 @@ import (
 	"tjxt/app/aigc/api/internal/svc"
 	"tjxt/app/aigc/model"
 	"tjxt/app/aigc/orchestrator"
+	"tjxt/app/aigc/skill"
 	"tjxt/common/core/response"
 	"tjxt/pkg/nacos"
 
@@ -32,6 +33,9 @@ func main() {
 	defer server.Stop()
 
 	ctx := svc.NewServiceContext(c)
+	if reg := skill.GetMCPRegistry(); reg != nil {
+		defer reg.StopAll()
+	}
 	chatHandler := handler.NewChatHandler(ctx)
 
 	// 注册路由
@@ -90,6 +94,18 @@ func main() {
 			Method:  http.MethodPost,
 			Path:    "/mcp/add",
 			Handler: chatHandler.AddMCP,
+		},
+		// ===== 模块 Agent 清单（每个后端模块 = 一个 Agent，含提示词与工具）=====
+		{
+			Method:  http.MethodGet,
+			Path:    "/agents",
+			Handler: orchestrator.ModuleAgents(ctx.Orchestrator),
+		},
+		// ===== 最小前端演示页（含补槽弹窗 + resume）=====
+		{
+			Method:  http.MethodGet,
+			Path:    "/demo",
+			Handler: orchestrator.DemoPage(),
 		},
 		// ===== 真实 A2A 编排：主 Agent 发现并调用远程 Agent =====
 		{

@@ -13,14 +13,19 @@ const sessionKeyPrefix = "tianji:a2a:session:"
 
 // Session 会话上下文（多轮补槽用）
 type Session struct {
-	ID       string           `json:"id"`
-	Intent   string           `json:"intent"`
-	Agent    string           `json:"agent"`
-	Skill    string           `json:"skill"`
-	Slots    map[string]any   `json:"slots"`
-	Missing  []string         `json:"missing"`
-	Pending  bool             `json:"pending"`
-	Messages []map[string]any `json:"messages"`
+	ID           string           `json:"id"`
+	Intent       string           `json:"intent"`
+	Agent        string           `json:"agent"`
+	Skill        string           `json:"skill"`
+	Slots        map[string]any   `json:"slots"`
+	Missing      []string         `json:"missing"`
+	Pending      bool             `json:"pending"`
+	Confirmed    bool             `json:"confirmed"`    // 用户已确认敏感操作
+	AwaitConfirm bool             `json:"awaitConfirm"` // 正在等待确认
+	Question     string           `json:"question"`     // 当前任务原始问题（eino 断点恢复用）
+	InterruptID  string           `json:"interruptId"`  // eino interrupt 的恢复 ID
+	PendingTools []ToolIntent     `json:"pendingTools"` // 待补槽/待确认的工具计划
+	Messages     []map[string]any `json:"messages"`
 }
 
 // ContextManager 会话上下文管理（内存 + 可选 Redis 持久化）
@@ -126,26 +131,12 @@ func (c *ContextManager) Reset(id string) {
 	if s, ok := c.sessions[id]; ok {
 		s.Pending = false
 		s.Missing = nil
+		s.Confirmed = false
+		s.AwaitConfirm = false
+		s.Question = ""
+		s.InterruptID = ""
+		s.PendingTools = nil
 		s.Slots = make(map[string]any)
 		c.persistLocked(s)
-	}
-}
-
-func (c *ContextManager) Summary(id string) map[string]any {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s, ok := c.sessions[id]
-	if !ok {
-		return nil
-	}
-	return map[string]any{
-		"sessionId": s.ID,
-		"intent":    s.Intent,
-		"agent":     s.Agent,
-		"skill":     s.Skill,
-		"slots":     s.Slots,
-		"pending":   s.Pending,
-		"missing":   s.Missing,
-		"messages":  s.Messages,
 	}
 }

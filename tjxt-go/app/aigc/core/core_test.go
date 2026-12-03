@@ -1,9 +1,6 @@
 package core
 
-import (
-	"context"
-	"testing"
-)
+import "testing"
 
 func TestSlotFiller(t *testing.T) {
 	slots := NewSlotFiller().Fill("帮我买课程123，再查订单456，要有免费的")
@@ -37,17 +34,5 @@ func TestIntentEval(t *testing.T) {
 		if got := ruleRecognize(q).Intent; got != want {
 			t.Errorf("%q => %s, want %s", q, got, want)
 		}
-	}
-}
-
-func TestKnowledgeIntent(t *testing.T) {
-	r := NewIntentRecognizer(nil)
-	for _, q := range []string{"怎么退款", "平台介绍靠谱吗", "客服联系方式"} {
-		if got := r.Recognize(context.Background(), q).Intent; got != "knowledge_query" {
-			t.Errorf("%q => %s, want knowledge_query", q, got)
-		}
-	}
-	if got := r.Recognize(context.Background(), "我要买课程123").Intent; got == "knowledge_query" {
-		t.Errorf("order_create should not be overridden to knowledge_query")
 	}
 }

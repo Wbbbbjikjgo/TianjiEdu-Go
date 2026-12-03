@@ -46,6 +46,10 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 
 // SessionList 会话列表
 func (h *ChatHandler) SessionList(w http.ResponseWriter, r *http.Request) {
+	if h.svcCtx.MongoDB == nil {
+		response.OkWithData(w, r, []interface{}{})
+		return
+	}
 	ctx := context.Background()
 	collection := h.svcCtx.MongoDB.Collection("sessions")
 
@@ -76,6 +80,10 @@ func (h *ChatHandler) ChatHistory(w http.ResponseWriter, r *http.Request) {
 	conversationId := pathvar.Vars(r)["id"]
 	if conversationId == "" {
 		response.Fail(w, r, "会话ID不能为空")
+		return
+	}
+	if h.svcCtx.MongoDB == nil {
+		response.OkWithData(w, r, []interface{}{})
 		return
 	}
 	ctx := context.Background()
@@ -113,9 +121,13 @@ func (h *ChatHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := context.Background()
-	h.svcCtx.MongoDB.Collection("sessions").DeleteOne(ctx, bson.M{"conversationId": id})
-	h.svcCtx.MongoDB.Collection("chat_record").DeleteOne(ctx, bson.M{"conversationId": id})
-	h.svcCtx.RedisMem.ClearMemory(ctx, id)
+	if h.svcCtx.MongoDB != nil {
+		h.svcCtx.MongoDB.Collection("sessions").DeleteOne(ctx, bson.M{"conversationId": id})
+		h.svcCtx.MongoDB.Collection("chat_record").DeleteOne(ctx, bson.M{"conversationId": id})
+	}
+	if h.svcCtx.RedisMem != nil {
+		h.svcCtx.RedisMem.ClearMemory(ctx, id)
+	}
 	if h.svcCtx.Orchestrator != nil {
 		h.svcCtx.Orchestrator.Reset(id)
 	}
@@ -147,6 +159,10 @@ func (h *ChatHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.svcCtx.DB == nil {
+		response.Fail(w, r, "数据库未连接，无法创建订单")
+		return
+	}
 	type Course struct {
 		ID       int64  `gorm:"column:id"`
 		Name     string `gorm:"column:name"`
@@ -170,15 +186,24 @@ func (h *ChatHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// SkillList 能力列表（Skill + 内部工具 + MCP）
+// SkillList 能力列表（Skill + 各模块 API 工具 + 外部 MCP + 模块 Agent）
 func (h *ChatHandler) SkillList(w http.ResponseWriter, r *http.Request) {
 	result := map[string]interface{}{
 		"skills":     skill.GetManager().List(),
-		"tools":      skill.GetToolRegistry().ListTools(),
 		"mcpServers": skill.GetMCPRegistry().ListServers(),
+	}
+	if h.svcCtx.APITools != nil {
+		result["tools"] = h.svcCtx.APITools.Descriptors()
+		// 按模块聚合，前端可展示「每个模块 = 一个 Agent，工具=该模块所有接口」
+		result["modules"] = h.svcCtx.APITools.ModulesWithDesc()
 	}
 	if h.svcCtx.A2A != nil {
 		result["agents"] = h.svcCtx.A2A.Registry.List()
+	}
+	if h.svcCtx.Orchestrator != nil {
+		// 每个后端模块 = 一个 Agent（含名字/提示词/工具）
+		result["moduleAgents"] = h.svcCtx.Orchestrator.ModuleAgents()
+		result["specialAgents"] = h.svcCtx.Orchestrator.SpecialAgents()
 	}
 	response.OkWithData(w, r, result)
 }

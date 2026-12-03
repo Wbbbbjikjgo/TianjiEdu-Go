@@ -2,53 +2,25 @@ package skill
 
 import (
 	"context"
-	"encoding/json"
 
-	pbCourse "tjxt/rpc/course"
-	pbLearning "tjxt/rpc/learning"
-	pbSearch "tjxt/rpc/search"
-	pbTrade "tjxt/rpc/trade"
-	pbUser "tjxt/rpc/user"
-
+	"github.com/cloudwego/eino/components/model"
 	"github.com/zeromicro/go-zero/core/logx"
-	"gorm.io/gorm"
 )
 
-// Init 初始化整个 Skill + MCP + Tool 系统
-func Init(
-	db *gorm.DB,
-	searchRpc pbSearch.SearchServiceClient,
-	courseRpc pbCourse.CourseServiceClient,
-	tradeRpc pbTrade.TradeServiceClient,
-	userRpc pbUser.UserServiceClient,
-	learningRpc pbLearning.LearningServiceClient,
-	mcpConfigs map[string]string,
-	skillDataDir string,
-) {
-	// 1. 初始化 Skill 管理器（目录结构）
-	InitManager(skillDataDir)
-
-	// 2. 初始化内部工具注册表（优先走 RPC，未配置时查库）
-	InitToolRegistry(db, searchRpc, courseRpc, tradeRpc, userRpc, learningRpc)
-
-	// 3. 初始化 MCP 注册表（外部工具服务器）
-	registry := InitMCPRegistry()
-
-	// 启动配置中的 MCP 服务器
-	// 配置格式: {"name": "{\"command\":\"npx\",\"args\":[\"-y\",\"@pkg/name\"]}"}
-	ctx := context.Background()
-	for name, configStr := range mcpConfigs {
-		var config MCPServerConfig
-		if err := json.Unmarshal([]byte(configStr), &config); err != nil {
-			logx.Errorf("[MCP] %s 配置解析失败: %v", name, err)
-			continue
-		}
-		_, err := registry.AddServer(ctx, name, config)
-		if err != nil {
-			logx.Infof("[MCP] %s 启动失败，稍后可重试: %v", name, err)
-		}
+// Init 初始化 Skill（按需加载）+ 外部 MCP 工具系统。
+// 注意：后端各模块自己的 HTTP API 不在这里定义，而是由 apitools 统一封装成 eino 工具。
+func Init(chatModel model.ToolCallingChatModel, mcpConfigs map[string]MCPServerConfig, skillDataDir string) {
+	// 1. 技能管理器（目录结构），并注入 LLM 用于「优先由 LLM 挑选技能」
+	mgr := InitManager(skillDataDir)
+	if chatModel != nil {
+		mgr.SetChatModel(chatModel)
 	}
 
-	logx.Infof("[Skill+MCP] 初始化完成: %d个技能, %d个内部工具, %d个MCP服务器",
-		len(GetManager().List()), len(GetToolRegistry().ListTools()), len(registry.ListServers()))
+	// 2. 外部 MCP 工具服务器（来自 mcpmarket 等，标准 stdio 协议）
+	// 后台加载：npx/uvx 首次下载可能较慢，不阻塞服务启动；就绪后自动可被 Agent 使用。
+	registry := InitMCPRegistry()
+	go registry.LoadConfigs(context.Background(), mcpConfigs)
+
+	logx.Infof("[Skill+MCP] 初始化完成: %d 个技能，%d 个外部 MCP 服务器后台加载中",
+		len(mgr.List()), len(mcpConfigs))
 }

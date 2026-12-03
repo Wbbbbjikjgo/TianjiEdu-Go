@@ -19,11 +19,13 @@ func writeJSON(w http.ResponseWriter, data any) {
 }
 
 type chatReq struct {
-	Question       string `json:"question"`
-	ConversationId string `json:"conversationId,optional"`
+	Question       string         `json:"question"`
+	ConversationId string         `json:"conversationId,optional"`
+	Slots          map[string]any `json:"slots,optional"`
+	Confirm        bool           `json:"confirm,optional"`
 }
 
-// Chat POST /aigc/a2a/chat  （主 Agent：发现并调用远程 A2A Agent）
+// Chat POST /aigc/a2a/chat
 func Chat(main *MainAgent) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req chatReq
@@ -35,17 +37,27 @@ func Chat(main *MainAgent) http.HandlerFunc {
 		if convId == "" {
 			convId = uuid.NewString()
 		}
-		res := main.Handle(r.Context(), convId, ctxdata.GetUserId(r.Context()), req.Question)
-		writeJSON(w, map[string]any{
+		res := main.HandleInput(r.Context(), convId, ctxdata.GetUserId(r.Context()), Input{
+			Question: req.Question, Slots: req.Slots, Confirm: req.Confirm,
+		})
+		out := map[string]any{
 			"answer":         res.Answer,
 			"conversationId": convId,
 			"agent":          res.Agent,
 			"intent":         res.Intent,
-		})
+		}
+		if res.SlotFill != nil {
+			out["slotFill"] = res.SlotFill
+		}
+		if res.NeedConfirm {
+			out["needConfirm"] = true
+			out["confirm"] = res.Confirm
+		}
+		writeJSON(w, out)
 	}
 }
 
-// Stream POST /aigc/a2a/chat/stream （SSE：主 Agent 发现远程 Agent 后流式返回）
+// Stream POST /aigc/a2a/chat/stream
 func Stream(main *MainAgent) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req chatReq
@@ -74,13 +86,29 @@ func Stream(main *MainAgent) http.HandlerFunc {
 		}
 
 		send("session", map[string]string{"conversationId": convId})
-		send("thinking", map[string]string{"step": "route", "content": "主Agent: 正在识别意图..."})
+		send("thinking", map[string]string{"step": "intent", "content": "主Agent: 正在识别模块/接口/参数并检查缺失..."})
 
-		res := main.Handle(r.Context(), convId, ctxdata.GetUserId(r.Context()), req.Question)
+		res := main.HandleInput(r.Context(), convId, ctxdata.GetUserId(r.Context()), Input{
+			Question: req.Question, Slots: req.Slots, Confirm: req.Confirm,
+		})
 
-		dispatch := "主Agent: 通用对话 → 由主 Agent 大模型回答"
+		// 补槽：直接推送结构化表单，前端弹窗（不是文字提示）
+		if res.SlotFill != nil {
+			send("slot_fill", res.SlotFill)
+			fmt.Fprintf(w, "data: [DONE]\n\n")
+			flush()
+			return
+		}
+		if res.NeedConfirm {
+			send("confirm", res.Confirm)
+			fmt.Fprintf(w, "data: [DONE]\n\n")
+			flush()
+			return
+		}
+
+		dispatch := "主Agent: 通用对话"
 		if res.Agent != "general" {
-			dispatch = fmt.Sprintf("主Agent: 意图=%s → 调用远程 A2A Agent「%s」", res.Intent, res.Agent)
+			dispatch = fmt.Sprintf("主Agent: 意图=%s → %s", res.Intent, res.Agent)
 		}
 		send("thinking", map[string]string{"step": "dispatch", "content": dispatch})
 		send("thinking", map[string]string{"step": "generate", "content": "正在生成回答..."})
@@ -95,6 +123,18 @@ func Stream(main *MainAgent) http.HandlerFunc {
 		}
 		fmt.Fprintf(w, "data: [DONE]\n\n")
 		flush()
+	}
+}
+
+// ModuleAgents GET /aigc/agents （展示「每个模块 = 一个 Agent」的定义、提示词与工具）
+func ModuleAgents(main *MainAgent) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		agents := main.ModuleAgents()
+		writeJSON(w, map[string]any{
+			"total":         len(agents),
+			"agents":        agents,
+			"specialAgents": main.SpecialAgents(),
+		})
 	}
 }
 

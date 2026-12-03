@@ -3,104 +3,253 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
+
+	"tjxt/app/aigc/apitools"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
 
-// IntentResult 意图识别结果
-type IntentResult struct {
-	Intent     string         `json:"intent"`
-	Confidence float64        `json:"confidence"`
-	Slots      map[string]any `json:"slots"`
+// ToolIntent 一个「模块 → API 路由 → 参数」的意图。
+type ToolIntent struct {
+	Module  string         `json:"module"`
+	Tool    string         `json:"tool"`   // 工具名（= 路由）
+	Params  map[string]any `json:"params"` // 已提取/合并的参数
+	Missing []string       `json:"missing"`
+	Reason  string         `json:"reason,omitempty"`
 }
 
-// IntentRecognizer 意图识别器（LLM + 规则兜底）
+// IntentResult 意图识别结果。Tools 支持「一次提问包含多个意图/多个工具」。
+type IntentResult struct {
+	Intent     string         `json:"intent"`     // 主意图（= 首个工具的模块）
+	Confidence float64        `json:"confidence"` // 置信度
+	Slots      map[string]any `json:"slots"`      // 聚合槽位
+	Tools      []ToolIntent   `json:"tools"`      // 多工具计划
+}
+
+// IntentRecognizer 意图识别器（分层：模块→API→参数，LLM + 规则兜底）
 type IntentRecognizer struct {
 	chatModel model.ToolCallingChatModel
+	routes    []apitools.Route
+	byName    map[string]apitools.Route
 }
 
 func NewIntentRecognizer(m model.ToolCallingChatModel) *IntentRecognizer {
-	return &IntentRecognizer{chatModel: m}
+	return &IntentRecognizer{chatModel: m, byName: map[string]apitools.Route{}}
 }
 
-const intentPrompt = `你是天机学堂智能助手的意图识别模块。请分析用户输入，返回 JSON：
-{"intent":"意图","confidence":0.9,"slots":{}}
+// SetTools 注入后端 API 目录，用于「先模块后接口再参数」的分层识别。
+func (r *IntentRecognizer) SetTools(routes []apitools.Route) {
+	r.routes = routes
+	r.byName = make(map[string]apitools.Route, len(routes))
+	for _, rt := range routes {
+		r.byName[rt.ToolName] = rt
+	}
+}
 
-可选意图：
-- course_query 查询/推荐课程
-- course_detail 课程详情
-- course_category 课程分类
-- order_query 查询订单
-- order_create 下单/购买课程（敏感）
-- learning_progress 学习进度
-- exam_query 题目/试题
-- coupon_query 优惠券
-- remark_liked 点赞查询
-- search_course 按名称搜索课程
-- user_info 用户信息
-- role_query 角色/权限
-- message_send 发送短信（敏感）
-- knowledge_query 平台介绍/售后/活动/规则/社区等知识库问题
-- general_qa 其它
+// ===== 分层工具意图识别 =====
 
-slots 可包含：courseId, orderId, couponId, roleId, userId, keyword, phone, status, courseIds, questionIds。
-只返回 JSON，不要其它文字。`
-
-func (r *IntentRecognizer) Recognize(ctx context.Context, text string) IntentResult {
-	res := ruleRecognize(text)
-	if r.chatModel != nil {
-		if llmRes, ok := r.recognizeLLM(ctx, text); ok {
-			res = llmRes
+// RecognizeTools 识别「模块→API 路由→参数」的多意图计划，并检测每个工具的缺失必填参数。
+// acc 为会话已累积的槽位（补槽/多轮时合并）。
+func (r *IntentRecognizer) RecognizeTools(ctx context.Context, text string, acc map[string]any) IntentResult {
+	res := IntentResult{Slots: map[string]any{}, Confidence: 0.6}
+	if acc != nil {
+		for k, v := range acc {
+			res.Slots[k] = v
 		}
 	}
-	if res.Intent == "general_qa" && isKnowledgeQuery(text) {
-		res.Intent = "knowledge_query"
-		if res.Confidence < 0.75 {
-			res.Confidence = 0.75
+
+	var tools []ToolIntent
+	if r.chatModel != nil && len(r.routes) > 0 {
+		tools = r.recognizeToolsLLM(ctx, text)
+	}
+	if len(tools) == 0 {
+		tools = r.recognizeToolsRule(text)
+	}
+
+	// 合并会话已累积槽位 + 计算缺失
+	for i := range tools {
+		if tools[i].Params == nil {
+			tools[i].Params = map[string]any{}
 		}
+		for k, v := range res.Slots {
+			if _, exists := tools[i].Params[k]; !exists && !isEmptyValue(v) {
+				tools[i].Params[k] = v
+			}
+		}
+		tools[i].Missing = r.missingParams(tools[i].Tool, tools[i].Params)
+		for k, v := range tools[i].Params {
+			res.Slots[k] = v
+		}
+	}
+	res.Tools = tools
+	if len(tools) > 0 {
+		res.Intent = tools[0].Module
+		res.Confidence = 0.85
+	} else {
+		res.Intent = "general_qa"
+		res.Confidence = 0.5
 	}
 	return res
 }
 
-func (r *IntentRecognizer) recognizeLLM(ctx context.Context, text string) (IntentResult, bool) {
-	msgs := []*schema.Message{
-		schema.SystemMessage(intentPrompt),
-		schema.UserMessage(text),
-	}
-	resp, err := r.chatModel.Generate(ctx, msgs)
+func (r *IntentRecognizer) recognizeToolsLLM(ctx context.Context, text string) []ToolIntent {
+	prompt := fmt.Sprintf(`你是「模块→接口→参数」分层的意图/工具规划器。
+
+系统后端按模块划分，每个模块有多个 HTTP API（工具）。请先判断用户要哪个模块的功能，再选择具体API，并抽取参数。
+
+可用工具（格式：工具名 | 方法 路径 | 说明 | 必填参数）:
+%s
+
+用户输入：%s
+
+要求：
+1) 可能包含多个意图/多个工具，请全部列出（例如"我买了哪些课、顺便看下订单和优惠券"→课程+订单+优惠券）。
+2) 只能使用上面列出的工具名，不要编造。
+3) 只抽取用户明确提到的参数；缺失的必填参数不要瞎编（由系统弹窗让用户补充）。
+4) 数组参数用 JSON 数组。
+5) 只返回 JSON，不要其它文字，格式：
+{"tools":[{"module":"模块名","tool":"工具名","params":{},"reason":"原因"}]}`, r.toolCatalog(), text)
+
+	resp, err := r.chatModel.Generate(ctx, []*schema.Message{
+		schema.SystemMessage("你只输出 JSON。"),
+		schema.UserMessage(prompt),
+	})
 	if err != nil || resp == nil {
-		return IntentResult{}, false
+		return nil
 	}
-	content := strings.TrimSpace(resp.Content)
-	if strings.HasPrefix(content, "```") {
-		parts := strings.Split(content, "```")
-		if len(parts) >= 2 {
-			content = parts[1]
-		}
-		content = strings.TrimPrefix(content, "json")
-		content = strings.TrimSpace(content)
-	}
-	start := strings.Index(content, "{")
-	end := strings.LastIndex(content, "}")
+	content := stripCodeFence(resp.Content)
+	start, end := strings.Index(content, "{"), strings.LastIndex(content, "}")
 	if start < 0 || end <= start {
-		return IntentResult{}, false
+		return nil
 	}
-	var res IntentResult
-	if err := json.Unmarshal([]byte(content[start:end+1]), &res); err != nil {
-		return IntentResult{}, false
+	var out struct {
+		Tools []ToolIntent `json:"tools"`
 	}
-	if res.Intent == "" {
-		return IntentResult{}, false
+	if err := json.Unmarshal([]byte(content[start:end+1]), &out); err != nil {
+		return nil
 	}
-	if res.Slots == nil {
-		res.Slots = map[string]any{}
+	var valid []ToolIntent
+	for _, t := range out.Tools {
+		rt, ok := r.byName[t.Tool]
+		if !ok {
+			continue
+		}
+		t.Module = rt.Module
+		if t.Params == nil {
+			t.Params = map[string]any{}
+		}
+		valid = append(valid, t)
 	}
-	if res.Confidence <= 0 {
-		res.Confidence = 0.6
+	return valid
+}
+
+func (r *IntentRecognizer) recognizeToolsRule(text string) []ToolIntent {
+	base := ruleRecognize(text)
+	toolName := fallbackTool[base.Intent]
+	if toolName == "" {
+		return nil
 	}
-	return res, true
+	rt, ok := r.byName[toolName]
+	if !ok {
+		return []ToolIntent{{Module: guessModule(base.Intent), Tool: toolName, Params: base.Slots, Reason: "规则兜底"}}
+	}
+	return []ToolIntent{{Module: rt.Module, Tool: rt.ToolName, Params: base.Slots, Reason: "规则兜底"}}
+}
+
+// MissingFor 返回某工具缺失的必填参数（供补槽续接时重新校验）。
+func (r *IntentRecognizer) MissingFor(toolName string, params map[string]any) []string {
+	return r.missingParams(toolName, params)
+}
+
+func (r *IntentRecognizer) missingParams(toolName string, params map[string]any) []string {
+	rt, ok := r.byName[toolName]
+	if !ok {
+		return nil
+	}
+	var missing []string
+	for _, p := range rt.Params {
+		if !p.Required {
+			continue
+		}
+		v, exists := params[p.Name]
+		if !exists || isEmptyValue(v) {
+			missing = append(missing, p.Name)
+		}
+	}
+	return missing
+}
+
+func (r *IntentRecognizer) toolCatalog() string {
+	var sb strings.Builder
+	lastModule := ""
+	for _, rt := range r.routes {
+		if rt.Module != lastModule {
+			sb.WriteString(fmt.Sprintf("\n【模块 %s】%s\n", rt.Module, apitools.ModuleDesc[rt.Module]))
+			lastModule = rt.Module
+		}
+		sb.WriteString(fmt.Sprintf("- %s | %s %s | %s | 必填:%s\n", rt.ToolName, rt.Method, rt.Path, rt.Summary, requiredNames(rt)))
+	}
+	return sb.String()
+}
+
+func requiredNames(rt apitools.Route) string {
+	var names []string
+	for _, p := range rt.Params {
+		if p.Required {
+			names = append(names, p.Name)
+		}
+	}
+	if len(names) == 0 {
+		return "无"
+	}
+	return strings.Join(names, ",")
+}
+
+// ===== 规则兜底 =====
+
+var fallbackTool = map[string]string{
+	"course_query":      "course_GET_courses_page",
+	"search_course":     "search_GET_courses_name",
+	"course_detail":     "course_GET_courses_baseInfo_id",
+	"course_category":   "course_GET_categorys_getAllOfOneLevel",
+	"order_query":       "trade_GET_orders_page",
+	"order_create":      "trade_POST_orders_placeOrder",
+	"learning_progress": "learning_GET_learning_records_course_courseId",
+	"exam_query":        "exam_GET_questions_list",
+	"coupon_query":      "promotion_GET_coupons_list",
+	"remark_liked":      "remark_GET_likes_list",
+	"user_info":         "user_GET_users_me",
+	"role_query":        "auth_GET_roles_list",
+	"message_send":      "message_POST_sms_message",
+}
+
+func guessModule(intent string) string {
+	switch intent {
+	case "course_query", "course_detail", "course_category":
+		return "course"
+	case "search_course":
+		return "search"
+	case "order_query", "order_create":
+		return "trade"
+	case "learning_progress":
+		return "learning"
+	case "exam_query":
+		return "exam"
+	case "coupon_query":
+		return "promotion"
+	case "remark_liked":
+		return "remark"
+	case "user_info":
+		return "user"
+	case "role_query":
+		return "auth"
+	case "message_send":
+		return "message"
+	}
+	return ""
 }
 
 func ruleRecognize(text string) IntentResult {
@@ -149,23 +298,7 @@ func ruleRecognize(text string) IntentResult {
 	return res
 }
 
-var knowledgeKeywords = []string{
-	"退款", "退课", "售后", "发票", "换课", "下架", "转让",
-	"注册", "登录", "密码", "验证码", "注销", "换绑", "账号被盗",
-	"支付失败", "扣款", "掉单", "支付方式", "支付宝", "微信支付",
-	"天机学堂是什么", "平台介绍", "靠谱", "资质", "合作院校", "合作企业",
-	"讲师", "师资", "学员规模", "课程数量", "区别", "竞品",
-	"企业文化", "使命", "愿景", "价值观", "奖项", "荣誉",
-	"领券", "满减", "秒杀", "拼团", "活动", "VIP", "会员", "积分", "签到", "邀请好友",
-	"考试", "结业", "认证", "补考", "证书", "成绩",
-	"无法播放", "卡顿", "闪退", "崩溃", "进度不同步", "网络异常",
-	"联系客服", "客服", "投诉", "反馈",
-	"版权", "隐私", "个人信息", "数据安全",
-	"企业培训", "团购", "企业账号", "定制",
-	"社区", "论坛", "问答", "讨论",
-}
-
-// IsConfirm 判断用户是否在明确确认敏感操作/继续任务（收紧，避免“好课程/可以查”之类误触发）
+// IsConfirm 判断用户是否在明确确认敏感操作/继续任务。
 func IsConfirm(text string) bool {
 	t := normalizeConfirm(text)
 	if t == "" {
@@ -194,12 +327,40 @@ func normalizeConfirm(text string) string {
 	}, t)
 }
 
-func isKnowledgeQuery(text string) bool {
-	lower := strings.ToLower(text)
-	for _, kw := range knowledgeKeywords {
-		if strings.Contains(lower, strings.ToLower(kw)) {
-			return true
+// ===== 小工具 =====
+
+func stripCodeFence(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "```") {
+		parts := strings.Split(s, "```")
+		if len(parts) >= 2 {
+			s = parts[1]
 		}
+		s = strings.TrimPrefix(s, "json")
+		s = strings.TrimSpace(s)
+	}
+	return s
+}
+
+func isEmptyValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t) == ""
+	case float64:
+		return t == 0
+	case int:
+		return t == 0
+	case int64:
+		return t == 0
+	case []any:
+		return len(t) == 0
+	case []string:
+		return len(t) == 0
+	case []int64:
+		return len(t) == 0
 	}
 	return false
 }

@@ -9,6 +9,8 @@ type Config struct {
 	rest.RestConf
 	Nacos nacos.NacosConfig
 	AI    struct {
+		// Mock=true 时使用内置模拟 ChatModel，无需任何大模型 API Key 即可跑通全链路
+		Mock      bool `json:",default=false"`
 		DashScope struct {
 			ApiKey string
 			Model  string
@@ -71,8 +73,14 @@ type Config struct {
 		// StartLocalAgents 是否在本进程内启动各模块 Agent；false 表示由 agentd 独立进程提供
 		StartLocalAgents bool `json:",default=true"`
 	}
-	// MCP外部技能服务器（可选）name -> endpoint
-	MCP map[string]string `json:",optional"`
+	// 后端 HTTP API 调用配置（Agent 把每个模块的 API 路由当工具用）
+	API struct {
+		Gateway string `json:",default=http://localhost:10010"`
+		Mock    bool   `json:",default=true"` // true=拦截返回模拟数据（无后端/无 API key 也能跑通链路）
+		Timeout int    `json:",default=20"`
+	} `json:",optional"`
+	// 外部 MCP 服务器（来自 mcpmarket 等，标准 stdio 配置）
+	MCP map[string]MCPEntry `json:",optional"`
 	// Skill数据目录（.md技能文件存储位置）
 	SkillDataDir string `json:",optional"`
 	// RAG知识库配置
@@ -90,4 +98,11 @@ type Config struct {
 		KnowledgeBaseDir string `json:",optional"`      // 知识库文档目录
 		Enabled          bool   `json:",default=false"` // 是否启用RAG
 	} `json:",optional"`
+}
+
+// MCPEntry 一个外部 MCP 服务器的标准配置（对齐 mcpmarket / Claude Desktop）。
+type MCPEntry struct {
+	Command string            `json:"command"`
+	Args    []string          `json:"args"`
+	Env     map[string]string `json:"env,optional"`
 }

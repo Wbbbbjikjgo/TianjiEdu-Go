@@ -1,60 +1,34 @@
 package skill
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
-	"sync/atomic"
-	"time"
 
+	"github.com/mark3labs/mcp-go/client"
+	"github.com/mark3labs/mcp-go/client/transport"
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
-// MCPClient MCP协议客户端（JSON-RPC 2.0 over stdio）
-// 通过启动子进程(npx/docker等) + stdin/stdout通信
+// MCPClient 外部 MCP 协议客户端。
+// 使用官方 Go MCP SDK（github.com/mark3labs/mcp-go）的 stdio 传输实现，
+// 不再自己手写 JSON-RPC；本结构只做生命周期与结果适配。
 type MCPClient struct {
 	name    string
-	command string            // 启动命令: npx / docker / node
-	args    []string          // 命令参数
-	env     map[string]string // 环境变量
-
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout *bufio.Reader
+	command string
+	args    []string
+	env     map[string]string
 
 	mu      sync.Mutex
+	cli     *client.Client
 	running bool
-	reqID   atomic.Int64
-
-	// 响应等待队列
-	pending   map[int64]chan *MCPResponse
-	pendingMu sync.Mutex
-}
-
-// MCPRequest JSON-RPC 2.0 请求
-type MCPRequest struct {
-	JSONRPC string      `json:"jsonrpc"`
-	ID      int64       `json:"id"`
-	Method  string      `json:"method"`
-	Params  interface{} `json:"params,omitempty"`
-}
-
-// MCPResponse JSON-RPC 2.0 响应
-type MCPResponse struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      int64           `json:"id"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *MCPError       `json:"error,omitempty"`
-}
-
-// MCPError JSON-RPC 错误
-type MCPError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
 }
 
 // MCPToolInfo MCP工具声明
@@ -66,90 +40,64 @@ type MCPToolInfo struct {
 
 // NewMCPClient 创建MCP客户端（子进程模式）
 func NewMCPClient(name, command string, args []string, env map[string]string) *MCPClient {
-	return &MCPClient{
-		name:    name,
-		command: command,
-		args:    args,
-		env:     env,
-		pending: make(map[int64]chan *MCPResponse),
-	}
+	return &MCPClient{name: name, command: command, args: args, env: env}
 }
 
 // Name 客户端名称
-func (c *MCPClient) Name() string {
-	return c.name
-}
+func (c *MCPClient) Name() string { return c.name }
 
-// Start 启动MCP服务器子进程
+// Start 启动MCP服务器子进程（标准 stdio 传输）。
 func (c *MCPClient) Start(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
 	if c.running {
 		return nil
 	}
-
-	c.cmd = exec.Command(c.command, c.args...)
-
-	// 设置环境变量
-	if len(c.env) > 0 {
-		env := c.cmd.Environ()
-		for k, v := range c.env {
-			env = append(env, fmt.Sprintf("%s=%s", k, v))
-		}
-		c.cmd.Env = env
+	env := make([]string, 0, len(c.env))
+	for k, v := range c.env {
+		env = append(env, k+"="+v)
 	}
-
-	// 获取stdin/stdout
-	var err error
-	c.stdin, err = c.cmd.StdinPipe()
+	cli, err := client.NewStdioMCPClientWithOptions(c.command, env, c.args,
+		transport.WithCommandFunc(commandFunc))
 	if err != nil {
-		return fmt.Errorf("创建stdin管道失败: %w", err)
-	}
-
-	stdoutPipe, err := c.cmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("创建stdout管道失败: %w", err)
-	}
-	c.stdout = bufio.NewReader(stdoutPipe)
-
-	// 启动进程
-	if err := c.cmd.Start(); err != nil {
 		return fmt.Errorf("启动MCP服务器失败[%s %v]: %w", c.command, c.args, err)
 	}
-
+	c.cli = cli
 	c.running = true
-	logx.Infof("[MCP] 启动服务器: %s (PID: %d, 命令: %s %v)", c.name, c.cmd.Process.Pid, c.command, c.args)
-
-	// 后台读取stdout响应
-	go c.readLoop()
-
-	// 监控进程退出
-	go func() {
-		c.cmd.Wait()
-		c.mu.Lock()
-		c.running = false
-		c.mu.Unlock()
-		logx.Infof("[MCP] 服务器退出: %s", c.name)
-	}()
-
+	logx.Infof("[MCP] 启动服务器: %s (命令: %s %v)", c.name, c.command, c.args)
 	return nil
+}
+
+// commandFunc 兼容 Windows 下 npx/uvx 等 .cmd/.bat 脚本命令。
+func commandFunc(ctx context.Context, command string, env []string, args []string) (*exec.Cmd, error) {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		resolved := command
+		if p, err := exec.LookPath(command); err == nil {
+			resolved = p
+		}
+		ext := strings.ToLower(filepath.Ext(resolved))
+		if ext == ".cmd" || ext == ".bat" {
+			cmd = exec.CommandContext(ctx, "cmd", append([]string{"/c", resolved}, args...)...)
+		} else {
+			cmd = exec.CommandContext(ctx, resolved, args...)
+		}
+	} else {
+		cmd = exec.CommandContext(ctx, command, args...)
+	}
+	cmd.Env = append(os.Environ(), env...)
+	return cmd, nil
 }
 
 // Stop 停止MCP服务器子进程
 func (c *MCPClient) Stop() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
 	if !c.running {
 		return
 	}
-
-	if c.stdin != nil {
-		c.stdin.Close()
-	}
-	if c.cmd != nil && c.cmd.Process != nil {
-		c.cmd.Process.Kill()
+	if c.cli != nil {
+		_ = c.cli.Close()
 	}
 	c.running = false
 	logx.Infof("[MCP] 停止服务器: %s", c.name)
@@ -162,156 +110,108 @@ func (c *MCPClient) IsRunning() bool {
 	return c.running
 }
 
-// Initialize 初始化MCP连接（握手）
+// Initialize 初始化MCP连接（握手，SDK 内部完成 protocolVersion 协商）
 func (c *MCPClient) Initialize(ctx context.Context) error {
-	params := map[string]interface{}{
-		"protocolVersion": "2024-11-05",
-		"capabilities":    map[string]interface{}{},
-		"clientInfo": map[string]interface{}{
-			"name":    "tianji-xiaotian",
-			"version": "1.0.0",
-		},
+	c.mu.Lock()
+	cli := c.cli
+	c.mu.Unlock()
+	if cli == nil {
+		return fmt.Errorf("MCP客户端[%s]未启动", c.name)
 	}
-	_, err := c.call(ctx, "initialize", params)
+	req := mcp.InitializeRequest{}
+	req.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+	req.Params.ClientInfo = mcp.Implementation{Name: "tianji-xiaotian", Version: "1.0.0"}
+	_, err := cli.Initialize(ctx, req)
 	if err != nil {
-		return err
+		return fmt.Errorf("MCP初始化失败: %w", err)
 	}
-
-	// 发送 initialized 通知
-	c.notify("notifications/initialized", nil)
 	return nil
 }
 
 // ListTools 列出MCP服务器提供的所有工具
 func (c *MCPClient) ListTools(ctx context.Context) ([]MCPToolInfo, error) {
-	result, err := c.call(ctx, "tools/list", nil)
+	c.mu.Lock()
+	cli := c.cli
+	c.mu.Unlock()
+	if cli == nil {
+		return nil, fmt.Errorf("MCP客户端[%s]未启动", c.name)
+	}
+	res, err := cli.ListTools(ctx, mcp.ListToolsRequest{})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("列出MCP工具失败: %w", err)
 	}
-
-	var resp struct {
-		Tools []MCPToolInfo `json:"tools"`
+	out := make([]MCPToolInfo, 0, len(res.Tools))
+	for _, t := range res.Tools {
+		out = append(out, MCPToolInfo{
+			Name:        t.Name,
+			Description: t.Description,
+			InputSchema: toolInputSchema(t),
+		})
 	}
-	if err := json.Unmarshal(result, &resp); err != nil {
-		return nil, fmt.Errorf("解析工具列表失败: %w", err)
-	}
-	return resp.Tools, nil
+	return out, nil
 }
 
 // CallTool 调用MCP工具
 func (c *MCPClient) CallTool(ctx context.Context, toolName string, arguments map[string]interface{}) (interface{}, error) {
-	params := map[string]interface{}{
-		"name":      toolName,
-		"arguments": arguments,
-	}
-	result, err := c.call(ctx, "tools/call", params)
-	if err != nil {
-		return nil, err
-	}
-
-	var resp interface{}
-	if err := json.Unmarshal(result, &resp); err != nil {
-		return string(result), nil
-	}
-	return resp, nil
-}
-
-// call 发送JSON-RPC请求并等待响应
-func (c *MCPClient) call(ctx context.Context, method string, params interface{}) (json.RawMessage, error) {
-	if !c.IsRunning() {
-		return nil, fmt.Errorf("MCP服务器[%s]未运行", c.name)
-	}
-
-	id := c.reqID.Add(1)
-
-	// 注册响应等待通道
-	respCh := make(chan *MCPResponse, 1)
-	c.pendingMu.Lock()
-	c.pending[id] = respCh
-	c.pendingMu.Unlock()
-
-	defer func() {
-		c.pendingMu.Lock()
-		delete(c.pending, id)
-		c.pendingMu.Unlock()
-	}()
-
-	// 发送请求
-	reqBody := MCPRequest{
-		JSONRPC: "2.0",
-		ID:      id,
-		Method:  method,
-		Params:  params,
-	}
-
-	data, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil, fmt.Errorf("序列化请求失败: %w", err)
-	}
-
 	c.mu.Lock()
-	_, err = c.stdin.Write(append(data, '\n'))
+	cli := c.cli
 	c.mu.Unlock()
+	if cli == nil {
+		return nil, fmt.Errorf("MCP客户端[%s]未启动", c.name)
+	}
+	req := mcp.CallToolRequest{}
+	req.Params.Name = toolName
+	if arguments == nil {
+		arguments = map[string]interface{}{}
+	}
+	req.Params.Arguments = arguments
+	res, err := cli.CallTool(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("写入stdin失败[%s]: %w", c.name, err)
+		return nil, fmt.Errorf("调用MCP工具[%s]失败: %w", toolName, err)
 	}
-
-	// 等待响应（带超时）
-	timeout := time.After(180 * time.Second)
-	select {
-	case resp := <-respCh:
-		if resp.Error != nil {
-			return nil, fmt.Errorf("MCP错误[%d]: %s", resp.Error.Code, resp.Error.Message)
-		}
-		return resp.Result, nil
-	case <-timeout:
-		return nil, fmt.Errorf("MCP请求超时[%s]: %s", c.name, method)
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	text := contentText(res.Content)
+	if res.IsError {
+		return nil, fmt.Errorf("%s", text)
 	}
+	if res.StructuredContent != nil {
+		return res.StructuredContent, nil
+	}
+	var v interface{}
+	if json.Unmarshal([]byte(text), &v) == nil {
+		return v, nil
+	}
+	return text, nil
 }
 
-// notify 发送通知（不需要响应）
-func (c *MCPClient) notify(method string, params interface{}) {
-	msg := map[string]interface{}{
-		"jsonrpc": "2.0",
-		"method":  method,
+// toolInputSchema 把 SDK 的 Tool 转成 map（兼容 InputSchema 与 RawInputSchema）。
+func toolInputSchema(t mcp.Tool) map[string]interface{} {
+	raw, err := json.Marshal(t)
+	if err != nil {
+		return nil
 	}
-	if params != nil {
-		msg["params"] = params
+	var m map[string]interface{}
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
 	}
-	data, _ := json.Marshal(msg)
-	c.mu.Lock()
-	if c.stdin != nil {
-		c.stdin.Write(append(data, '\n'))
+	if s, ok := m["inputSchema"].(map[string]interface{}); ok {
+		return s
 	}
-	c.mu.Unlock()
+	return nil
 }
 
-// readLoop 后台读取stdout响应
-func (c *MCPClient) readLoop() {
-	for {
-		line, err := c.stdout.ReadBytes('\n')
-		if err != nil {
-			return // 进程退出或管道关闭
-		}
-
-		if len(line) == 0 {
-			continue
-		}
-
-		var resp MCPResponse
-		if err := json.Unmarshal(line, &resp); err != nil {
-			continue // 跳过非JSON行
-		}
-
-		// 路由到对应的等待者
-		c.pendingMu.Lock()
-		ch, ok := c.pending[resp.ID]
-		c.pendingMu.Unlock()
-
-		if ok {
-			ch <- &resp
+func contentText(contents []mcp.Content) string {
+	var sb strings.Builder
+	for _, c := range contents {
+		switch v := c.(type) {
+		case mcp.TextContent:
+			sb.WriteString(v.Text)
+		case *mcp.TextContent:
+			sb.WriteString(v.Text)
+		default:
+			if b, err := json.Marshal(v); err == nil {
+				sb.Write(b)
+			}
 		}
 	}
+	return sb.String()
 }
