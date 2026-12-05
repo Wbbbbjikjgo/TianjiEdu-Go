@@ -9,22 +9,24 @@ import (
 	"time"
 )
 
-// 注册时只给 name+url，注册中心去拉 AgentCard，用卡里的 description/skills 落库。
-func TestRegisterEnrichesFromAgentCard(t *testing.T) {
-	card := `{"name":"CourseAgent","description":"card-desc","skills":[{"id":"course_GET_courses_page","name":"course_GET_courses_page","description":"分页查询课程","tags":["course"]}]}`
+// 注册中心必须直接使用 Reporter 上报的 Registration（含 description/skills），
+// 不允许再去请求 AgentCard（每个心跳都会多一次远端请求）。
+func TestRegisterUsesReportedRegistrationDirectly(t *testing.T) {
+	// 该服务如果被访问则说明注册中心又去回拉 AgentCard 了。
 	agentSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/.well-known/agent-card.json" {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(card))
-			return
-		}
+		t.Errorf("registry must not fetch agent card, got request %s", r.URL.Path)
 		http.NotFound(w, r)
 	}))
 	defer agentSrv.Close()
 
 	s := NewServer(90 * time.Second)
 
-	body := `{"name":"course","url":"` + agentSrv.URL + `"}`
+	body := `{
+		"name":"course",
+		"url":"` + agentSrv.URL + `",
+		"description":"课程模块能力",
+		"skills":[{"id":"course_GET_courses_page","name":"分页查询课程","description":"分页查询课程","tags":["course"]}]
+	}`
 	req := httptest.NewRequest(http.MethodPost, "/register", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
@@ -44,10 +46,10 @@ func TestRegisterEnrichesFromAgentCard(t *testing.T) {
 		t.Fatalf("expected 1 agent, got %d", len(entries))
 	}
 	e := entries[0]
-	if e.Name != "course" || e.Description != "card-desc" {
+	if e.Name != "course" || e.Description != "课程模块能力" {
 		t.Fatalf("unexpected entry: %+v", e)
 	}
 	if len(e.Skills) != 1 || e.Skills[0].ID != "course_GET_courses_page" {
-		t.Fatalf("skills not taken from agent card: %+v", e.Skills)
+		t.Fatalf("skills should come from registration: %+v", e.Skills)
 	}
 }

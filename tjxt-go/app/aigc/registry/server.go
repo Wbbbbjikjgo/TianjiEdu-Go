@@ -1,7 +1,6 @@
 package registry
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -61,55 +60,19 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	url := strings.TrimRight(reg.URL, "/")
-	desc := reg.Description
-	skills := reg.Skills
-	// 直接拉取 AgentCard，用卡里的 skills 注册（README/市场客户端也按这个标准）
-	if card, ok := fetchAgentCard(r.Context(), url); ok {
-		if card.Description != "" {
-			desc = card.Description
-		}
-		if len(card.Skills) > 0 {
-			skills = card.Skills
-		}
-	}
-
+	// Reporter 上报的 Registration 已包含完整信息（name/url/description/skills），
+	// 直接落库即可；不再二次回拉 AgentCard，避免每个心跳都多打一次远端请求。
 	s.mu.Lock()
 	s.entries[reg.Name] = &AgentEntry{
-		Name: reg.Name, URL: url,
-		Description: desc, Skills: skills, LastSeen: time.Now().Unix(),
+		Name:        reg.Name,
+		URL:         strings.TrimRight(reg.URL, "/"),
+		Description: reg.Description,
+		Skills:      reg.Skills,
+		LastSeen:    time.Now().Unix(),
+		Source:      "self-report",
 	}
 	s.mu.Unlock()
 	writeJSON(w, map[string]any{"ok": true, "name": reg.Name})
-}
-
-// agentCardLite 只取注册需要的字段（与 agents.AgentCard 的 JSON 结构一致）。
-type agentCardLite struct {
-	Name        string       `json:"name"`
-	Description string       `json:"description"`
-	URL         string       `json:"url"`
-	Skills      []AgentSkill `json:"skills"`
-}
-
-func fetchAgentCard(ctx context.Context, baseURL string) (*agentCardLite, bool) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		strings.TrimRight(baseURL, "/")+"/.well-known/agent-card.json", nil)
-	if err != nil {
-		return nil, false
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, false
-	}
-	var card agentCardLite
-	if err := json.NewDecoder(resp.Body).Decode(&card); err != nil {
-		return nil, false
-	}
-	return &card, true
 }
 
 func (s *Server) handleUnregister(w http.ResponseWriter, r *http.Request) {
