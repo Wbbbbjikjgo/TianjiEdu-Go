@@ -97,14 +97,9 @@ func (imp *Importer) ImportDir(ctx context.Context, dir string) (*ImportResult, 
 		points := make([]qdrantPoint, len(chunks))
 		for i, chunk := range chunks {
 			points[i] = qdrantPoint{
-				ID:     chunk.ID,
-				Vector: vectors[i],
-				Payload: map[string]string{
-					"content":  chunk.Content,
-					"source":   chunk.Source,
-					"question": chunk.Question,
-					"section":  chunk.Section,
-				},
+				ID:      chunk.ID,
+				Vector:  vectors[i],
+				Payload: chunkPayload(chunk),
 			}
 		}
 
@@ -148,18 +143,50 @@ func (imp *Importer) ImportFile(ctx context.Context, filePath string) error {
 	points := make([]qdrantPoint, len(chunks))
 	for i, chunk := range chunks {
 		points[i] = qdrantPoint{
-			ID:     chunk.ID,
-			Vector: vectors[i],
-			Payload: map[string]string{
-				"content":  chunk.Content,
-				"source":   chunk.Source,
-				"question": chunk.Question,
-				"section":  chunk.Section,
-			},
+			ID:      chunk.ID,
+			Vector:  vectors[i],
+			Payload: chunkPayload(chunk),
 		}
 	}
 
 	return imp.store.AddPoints(ctx, points)
+}
+
+// chunkPayload 把 chunk 的正文与结构化元数据一起写入向量库，
+// 检索时可通过 sectionPath/page/line/parentId 做父子回溯与上下文拼接。
+func chunkPayload(chunk Chunk) map[string]string {
+	payload := make(map[string]string, len(chunk.Metadata)+8)
+	for k, v := range chunk.Metadata {
+		payload[k] = v
+	}
+	payload["content"] = chunk.Content
+	payload["source"] = chunk.Source
+	if chunk.Question != "" {
+		payload["question"] = chunk.Question
+	}
+	if chunk.Section != "" {
+		payload["section"] = chunk.Section
+	}
+	if chunk.ContentType != "" {
+		payload["contentType"] = chunk.ContentType
+	}
+	if len(chunk.SectionPath) > 0 {
+		payload["sectionPath"] = strings.Join(chunk.SectionPath, " > ")
+	}
+	payload["seq"] = fmt.Sprintf("%d", chunk.Seq)
+	payload["tokens"] = fmt.Sprintf("%d", chunk.TokenCount)
+	if chunk.ParentID != "" {
+		payload["parentId"] = chunk.ParentID
+	}
+	if chunk.PageStart > 0 {
+		payload["pageStart"] = fmt.Sprintf("%d", chunk.PageStart)
+		payload["pageEnd"] = fmt.Sprintf("%d", chunk.PageEnd)
+	}
+	if chunk.LineStart > 0 {
+		payload["lineStart"] = fmt.Sprintf("%d", chunk.LineStart)
+		payload["lineEnd"] = fmt.Sprintf("%d", chunk.LineEnd)
+	}
+	return payload
 }
 
 // scanMarkdownFiles 递归扫描目录下所有.md文件
