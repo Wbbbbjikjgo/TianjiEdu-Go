@@ -79,6 +79,7 @@ func (r *IntentRecognizer) RecognizeTools(ctx context.Context, text string, acc 
 				tools[i].Params[k] = v
 			}
 		}
+		r.Normalize(tools[i].Tool, tools[i].Params)
 		tools[i].Missing = r.missingParams(tools[i].Tool, tools[i].Params)
 		for k, v := range tools[i].Params {
 			res.Slots[k] = v
@@ -183,6 +184,61 @@ func (r *IntentRecognizer) recognizeToolsRule(text string) []ToolIntent {
 // MissingFor 返回某工具缺失的必填参数（供补槽续接时重新校验）。
 func (r *IntentRecognizer) MissingFor(toolName string, params map[string]any) []string {
 	return r.missingParams(toolName, params)
+}
+
+// Normalize 依据目标路由的参数定义，在单数/复数 ID 之间自动对齐
+// （如工具要 courseIds，但用户只给了 courseId → 自动转成 [courseId]）。
+func (r *IntentRecognizer) Normalize(toolName string, params map[string]any) {
+	rt, ok := r.byName[toolName]
+	if !ok || params == nil {
+		return
+	}
+	needs := make(map[string]bool, len(rt.Params))
+	for _, p := range rt.Params {
+		needs[p.Name] = true
+	}
+	pluralToSingular := map[string]string{
+		"courseIds": "courseId", "couponIds": "couponId", "questionIds": "questionId",
+		"studentIds": "studentId", "teacherIds": "teacherId", "menuIds": "menuId",
+		"privilegeIds": "privilegeId", "sectionIds": "sectionId", "chapterIds": "chapterId",
+		"bizIds": "bizId", "mediaIds": "mediaId", "courseIdList": "courseId",
+	}
+	for plural, singular := range pluralToSingular {
+		if needs[plural] {
+			if _, exists := params[plural]; !exists {
+				if v, exists := params[singular]; exists && !isEmptyValue(v) {
+					params[plural] = []any{v}
+				}
+			}
+		}
+		if needs[singular] {
+			if _, exists := params[singular]; !exists {
+				if v, exists := params[plural]; exists {
+					if first, ok := firstOf(v); ok {
+						params[singular] = first
+					}
+				}
+			}
+		}
+	}
+}
+
+func firstOf(v any) (any, bool) {
+	switch t := v.(type) {
+	case []any:
+		if len(t) > 0 {
+			return t[0], true
+		}
+	case []int64:
+		if len(t) > 0 {
+			return t[0], true
+		}
+	case []string:
+		if len(t) > 0 {
+			return t[0], true
+		}
+	}
+	return nil, false
 }
 
 func (r *IntentRecognizer) missingParams(toolName string, params map[string]any) []string {

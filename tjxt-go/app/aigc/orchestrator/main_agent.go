@@ -681,14 +681,31 @@ func assignBareValues(question string, sess *core.Session) bool {
 	if _, exists := sess.Slots[key]; exists {
 		return false
 	}
-	switch key {
-	case "courseId", "orderId", "couponId", "roleId", "userId", "id", "status":
+	switch core.SlotType(key) {
+	case "integer", "number":
 		var v int64
 		if _, err := fmt.Sscanf(q, "%d", &v); err == nil {
 			sess.Slots[key] = v
 			return true
 		}
 		return false
+	case "array":
+		nums := make([]int64, 0)
+		for _, part := range strings.Split(q, ",") {
+			var v int64
+			if _, err := fmt.Sscanf(strings.TrimSpace(part), "%d", &v); err == nil {
+				nums = append(nums, v)
+			}
+		}
+		if len(nums) > 0 {
+			sess.Slots[key] = nums
+			return true
+		}
+		sess.Slots[key] = q
+		return true
+	case "boolean":
+		sess.Slots[key] = core.IsConfirm(q) || q == "true" || q == "1" || q == "是"
+		return true
 	default:
 		sess.Slots[key] = q
 		return true
@@ -705,6 +722,7 @@ func revalidateTools(pending []core.ToolIntent, slots map[string]any, ir *Intent
 		for k, v := range slots {
 			params[k] = v
 		}
+		ir.Normalize(t.Tool, params)
 		nt := core.ToolIntent{Module: t.Module, Tool: t.Tool, Params: params, Reason: t.Reason}
 		nt.Missing = ir.MissingFor(nt.Tool, params)
 		out = append(out, nt)

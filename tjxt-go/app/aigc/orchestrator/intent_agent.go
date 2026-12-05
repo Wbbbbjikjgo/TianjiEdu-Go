@@ -36,6 +36,11 @@ func (a *IntentSlotAgent) MissingFor(tool string, params map[string]any) []strin
 	return a.rec.MissingFor(tool, params)
 }
 
+// Normalize 单数/复数 ID 自动对齐。
+func (a *IntentSlotAgent) Normalize(tool string, params map[string]any) {
+	a.rec.Normalize(tool, params)
+}
+
 // PlanSummaries 返回计划中要执行的操作（接口说明），用于与技能描述做相关性匹配。
 func (a *IntentSlotAgent) PlanSummaries(ir core.IntentResult) []string {
 	out := make([]string, 0, len(ir.Tools))
