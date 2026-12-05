@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"tjxt/app/aigc/apitools"
 	"tjxt/app/aigc/core"
@@ -77,6 +78,7 @@ type MainAgent struct {
 
 	moduleAgents map[string]*moduleTool
 	mainReact    *react.Agent
+	convLocks    *convLocker
 
 	// eino 编排图（带 checkpoint，可中断/恢复）
 	store    checkpointStore
@@ -101,6 +103,7 @@ func NewMainAgent(ctx context.Context, cfg MainAgentConfig) *MainAgent {
 		Persist:      cfg.Persist,
 		extra:        cfg.ExtraTools,
 		moduleAgents: map[string]*moduleTool{},
+		convLocks:    newConvLocker(cfg.Redis),
 	}
 	m.intentAgent = NewIntentSlotAgent(cfg.ChatModel, cfg.Tools)
 	if err := m.build(ctx); err != nil {
@@ -240,15 +243,49 @@ func (m *MainAgent) Handle(ctx context.Context, convId string, userID int64, que
 	return m.HandleInput(ctx, convId, userID, Input{Question: question})
 }
 
+// CheckOwner 校验会话归属：首次访问时绑定当前用户，之后必须一致，防止越权(IDOR)。
+// userID<=0（未启用鉴权/内部调用）时不做绑定与校验。
+func (m *MainAgent) CheckOwner(convID string, userID int64) bool {
+	if convID == "" || userID <= 0 {
+		return true
+	}
+	sess := m.ctxmgr.GetOrCreate(convID)
+	if sess.UserID == 0 {
+		sess.UserID = userID
+		m.ctxmgr.Save(sess)
+		return true
+	}
+	return sess.UserID == userID
+}
+
 // HandleInput 处理一次对话（支持结构化补槽/确认）。
 func (m *MainAgent) HandleInput(ctx context.Context, convId string, userID int64, in Input) Result {
 	if convId == "" {
 		convId = "default"
 	}
+	// 同一会话串行化：防止连点/重试导致退款、下单等敏感操作执行两次。
+	unlock := m.convLocks.Lock(ctx, convId)
+	defer unlock()
+
 	ctx = apitools.WithIdentity(ctx, userID, tokenFromCtx(ctx))
 	question := strings.TrimSpace(in.Question)
-	m.ctxmgr.AddMessage(convId, "user", question)
 	sess := m.ctxmgr.GetOrCreate(convId)
+	// 深度防御：即使 HTTP 层漏判，这里也拒绝跨用户操作已有会话。
+	if userID > 0 {
+		if sess.UserID == 0 {
+			sess.UserID = userID
+			m.ctxmgr.Save(sess)
+		} else if sess.UserID != userID {
+			return Result{Answer: "无权访问该会话", Agent: "forbidden", Intent: sess.Intent}
+		}
+	}
+	// 幂等去重：同一会话短时间内重复提交同一问题（典型是补槽表单双击）直接返回上次结果。
+	if !sess.Pending && sess.LastAnswer != "" && question == sess.LastQuestion &&
+		(in.Confirm || len(in.Slots) > 0) &&
+		time.Since(time.UnixMilli(sess.LastCompletedAt)) < 3*time.Second {
+		return Result{Answer: sess.LastAnswer, Agent: "duplicate", Intent: sess.Intent, Found: true}
+	}
+	m.ctxmgr.AddMessage(convId, "user", question)
 	if sess.Slots == nil {
 		sess.Slots = map[string]any{}
 	}
@@ -272,7 +309,7 @@ func (m *MainAgent) HandleInput(ctx context.Context, convId string, userID int64
 	gotNew := len(in.Slots) > 0 || len(filled) > 0 || in.Confirm || core.IsConfirm(question) || bare
 
 	// 有 eino 断点：补槽/确认后用它原生 resume
-	if sess.InterruptID != "" {
+	if interruptID := sess.InterruptID; interruptID != "" {
 		if !gotNew {
 			// 用户换了新话题，丢弃旧断点
 			sess.InterruptID = ""
@@ -286,6 +323,10 @@ func (m *MainAgent) HandleInput(ctx context.Context, convId string, userID int64
 				m.store.delete(checkpointID(convId))
 			}
 		} else {
+			// 原子消费断点：先清空再 resume，重复请求不会再次触发同一个断点。
+			sess.InterruptID = ""
+			sess.Pending = false
+			m.ctxmgr.Save(sess)
 			data := map[string]any{}
 			for k, v := range sess.Slots {
 				data[k] = v
@@ -293,7 +334,7 @@ func (m *MainAgent) HandleInput(ctx context.Context, convId string, userID int64
 			if sess.Confirmed {
 				data["confirm"] = true
 			}
-			resp, intr, err := m.resumeGraph(ctx, input, sess.InterruptID, data)
+			resp, intr, err := m.resumeGraph(ctx, input, interruptID, data)
 			return m.finish(ctx, convId, question, sess, resp, intr, err)
 		}
 	}
@@ -345,17 +386,6 @@ func (m *MainAgent) finish(ctx context.Context, convId, question string, sess *c
 
 	found := len(sess.PendingTools) > 0
 	intent := sess.Intent
-	// 完成：清理断点状态
-	sess.Pending = false
-	sess.InterruptID = ""
-	sess.AwaitConfirm = false
-	sess.PendingTools = nil
-	sess.Missing = nil
-	sess.Confirmed = false
-	m.ctxmgr.Save(sess)
-	if m.store != nil {
-		m.store.delete(checkpointID(convId))
-	}
 
 	answer := ""
 	if resp != nil {
@@ -366,6 +396,22 @@ func (m *MainAgent) finish(ctx context.Context, convId, question string, sess *c
 		answer = m.general(ctx, convId)
 		agent = "general"
 	}
+
+	// 完成：清理断点状态，并记录最近结果用于重复提交幂等去重
+	sess.Pending = false
+	sess.InterruptID = ""
+	sess.AwaitConfirm = false
+	sess.PendingTools = nil
+	sess.Missing = nil
+	sess.Confirmed = false
+	sess.LastQuestion = question
+	sess.LastAnswer = answer
+	sess.LastCompletedAt = time.Now().UnixMilli()
+	m.ctxmgr.Save(sess)
+	if m.store != nil {
+		m.store.delete(checkpointID(convId))
+	}
+
 	m.ctxmgr.AddMessage(convId, "assistant", answer)
 	if m.Persist != nil && answer != "" {
 		m.Persist(convId, question, answer)

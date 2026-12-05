@@ -13,8 +13,9 @@ const sessionKeyPrefix = "tianji:a2a:session:"
 
 // Session 会话上下文（多轮补槽用）
 type Session struct {
-	ID           string           `json:"id"`
-	Intent       string           `json:"intent"`
+	ID     string `json:"id"`
+	UserID int64  `json:"userId"` // 会话归属用户，用于越权(IDOR)校验
+	Intent string `json:"intent"`
 	Slots        map[string]any   `json:"slots"`
 	Missing      []string         `json:"missing"`
 	Pending      bool             `json:"pending"`
@@ -24,6 +25,11 @@ type Session struct {
 	InterruptID  string           `json:"interruptId"`  // eino interrupt 的恢复 ID
 	PendingTools []ToolIntent     `json:"pendingTools"` // 待补槽/待确认的工具计划
 	Messages     []map[string]any `json:"messages"`
+
+	// 最近一次完成结果，用于前端重复提交（双击/重试）的幂等去重，避免敏感操作执行两次。
+	LastQuestion    string `json:"lastQuestion"`
+	LastAnswer      string `json:"lastAnswer"`
+	LastCompletedAt int64  `json:"lastCompletedAt"`
 }
 
 // ContextManager 会话上下文管理（内存 + 可选 Redis 持久化）
