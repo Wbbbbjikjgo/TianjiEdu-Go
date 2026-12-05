@@ -11,16 +11,25 @@ type Skill struct {
 	Examples    []string `json:"examples,omitempty"`
 }
 
+// AgentCapabilities Agent 能力声明（使用具体结构，避免 map[string]any 松散无约束）。
+type AgentCapabilities struct {
+	Streaming              bool     `json:"streaming"`
+	PushNotifications      bool     `json:"pushNotifications"`
+	StateTransitionHistory bool     `json:"stateTransitionHistory"`
+	SupportedInterfaces    []string `json:"supportedInterfaces,omitempty"`
+	PreferredTransport     string   `json:"preferredTransport,omitempty"`
+}
+
 // AgentCard A2A Agent 名片，暴露在 /.well-known/agent-card.json
 type AgentCard struct {
-	Name               string         `json:"name"`
-	Description        string         `json:"description"`
-	URL                string         `json:"url"`
-	Version            string         `json:"version"`
-	DefaultInputModes  []string       `json:"defaultInputModes"`
-	DefaultOutputModes []string       `json:"defaultOutputModes"`
-	Capabilities       map[string]any `json:"capabilities"`
-	Skills             []Skill        `json:"skills"`
+	Name               string            `json:"name"`
+	Description        string            `json:"description"`
+	URL                string            `json:"url"`
+	Version            string            `json:"version"`
+	DefaultInputModes  []string          `json:"defaultInputModes"`
+	DefaultOutputModes []string          `json:"defaultOutputModes"`
+	Capabilities       AgentCapabilities `json:"capabilities"`
+	Skills             []Skill           `json:"skills"`
 }
 
 // Part 消息片段
@@ -34,13 +43,17 @@ type Message struct {
 	Role      string         `json:"role"`
 	Parts     []Part         `json:"parts"`
 	MessageID string         `json:"messageId,omitempty"`
+	ContextID string         `json:"contextId,omitempty"`
 	Metadata  map[string]any `json:"metadata,omitempty"`
 }
 
-// Artifact 任务产物
+// Artifact 任务产物（支持增量追加，对齐 A2A TaskArtifactUpdateEvent）
 type Artifact struct {
-	Name  string `json:"name,omitempty"`
-	Parts []Part `json:"parts"`
+	ArtifactID string `json:"artifactId,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Parts      []Part `json:"parts"`
+	Append     bool   `json:"append,omitempty"`
+	LastChunk  bool   `json:"lastChunk,omitempty"`
 }
 
 // TaskStatus 任务状态
@@ -49,6 +62,16 @@ type TaskStatus struct {
 	Message   *Message `json:"message,omitempty"`
 	Timestamp string   `json:"timestamp,omitempty"`
 }
+
+// TaskState 任务状态常量（submitted → working → completed/failed/input-required）
+const (
+	TaskStateSubmitted     = "submitted"
+	TaskStateWorking       = "working"
+	TaskStateInputRequired = "input-required"
+	TaskStateCompleted     = "completed"
+	TaskStateFailed        = "failed"
+	TaskStateCanceled      = "canceled"
+)
 
 // Task A2A 任务
 type Task struct {
@@ -69,7 +92,8 @@ type JSONRPCRequest struct {
 
 // JSONRPCParams message/send 的参数
 type JSONRPCParams struct {
-	Message Message `json:"message"`
+	ContextID string  `json:"contextId,omitempty"` // 多轮会话共享 ID（优先于 message.metadata）
+	Message   Message `json:"message"`
 }
 
 // JSONRPCResponse JSON-RPC 2.0 响应

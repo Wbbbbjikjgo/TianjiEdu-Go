@@ -9,6 +9,7 @@ import (
 	"tjxt/app/aigc/registry"
 
 	"github.com/cloudwego/eino/components/model"
+	"github.com/zeromicro/go-zero/core/logx"
 )
 
 // Started 已启动的 Agent 与其注册上报器
@@ -53,7 +54,9 @@ func startOne(def moduleagents.Definition, reg *apitools.Registry, chatModel mod
 	card := buildCard(def, reg, url)
 	executor := NewExecutor(def, reg, chatModel)
 	server := NewServer(card, executor, addr)
-	server.Start()
+	if err := server.Start(); err != nil {
+		logx.Errorf("[A2A] 启动模块 Agent [%s] 失败: %v", def.Key, err)
+	}
 
 	reporter := registry.NewReporter(registryURL, registry.Registration{
 		Name:        def.Key,
@@ -85,8 +88,13 @@ func buildCard(def moduleagents.Definition, reg *apitools.Registry, url string) 
 		Version:            "1.0.0",
 		DefaultInputModes:  []string{"text"},
 		DefaultOutputModes: []string{"text"},
-		Capabilities:       map[string]any{"streaming": false},
-		Skills:             skills,
+		Capabilities: AgentCapabilities{
+			Streaming:              true,
+			StateTransitionHistory: true,
+			SupportedInterfaces:    []string{"a2a", "jsonrpc"},
+			PreferredTransport:     "jsonrpc",
+		},
+		Skills: skills,
 	}
 }
 
