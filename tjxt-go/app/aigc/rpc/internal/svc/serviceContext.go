@@ -1,52 +1,31 @@
 package svc
 
 import (
-	"context"
+	"net/http"
+	"strings"
 
-	"tjxt/app/aigc/memory"
 	"tjxt/app/aigc/rpc/internal/config"
-
-	"github.com/cloudwego/eino-ext/components/model/qwen"
-	"github.com/cloudwego/eino/components/model"
-	"go.mongodb.org/mongo-driver/mongo"
-	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
+// ServiceContext AIGC RPC 依赖。
+//
+// 这里刻意不再初始化 ChatModel / 自己定义 Agent：RPC 只是 aigc-api 的传输适配层，
+// 真正的主 Agent（意图识别 + 补槽 + 工具编排）统一由 aigc-api 的对话入口提供。
 type ServiceContext struct {
-	Config    config.Config
-	MongoDB   *mongo.Database
-	ChatModel model.ToolCallingChatModel
-	RedisMem  *memory.RedisMemory
+	Config     config.Config
+	ApiBaseURL string
+	HTTPClient *http.Client
 }
 
 func NewServiceContext(c config.Config) *ServiceContext {
-	// 初始化 MongoDB
-	mongoClient, err := mongo.Connect(context.Background(), options.Client().ApplyURI(c.MongoDB.URI))
-	if err != nil {
-		panic("MongoDB连接失败: " + err.Error())
+	base := strings.TrimSpace(c.AigcApi.BaseURL)
+	if base == "" {
+		base = "http://localhost:8094"
 	}
-	db := mongoClient.Database(c.MongoDB.DB)
-
-	// 初始化 Qwen ChatModel（DashScope/通义千问）
-	chatModel, err := qwen.NewChatModel(context.Background(), &qwen.ChatModelConfig{
-		APIKey:  c.AI.DashScope.ApiKey,
-		Model:   c.AI.DashScope.Model,
-		BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-	})
-	if err != nil {
-		panic("Qwen初始化失败: " + err.Error())
-	}
-
-	// 初始化 Redis Memory
-	redisMem := memory.NewRedisMemory(&memory.RedisMemoryConfig{
-		Addr:     c.Redis.Host,
-		Password: c.Redis.Pass,
-	})
-
 	return &ServiceContext{
-		Config:    c,
-		MongoDB:   db,
-		ChatModel: chatModel,
-		RedisMem:  redisMem,
+		Config:     c,
+		ApiBaseURL: strings.TrimRight(base, "/"),
+		// 不设固定超时：非流式受 gRPC context deadline 约束，流式需要长连接。
+		HTTPClient: &http.Client{},
 	}
 }

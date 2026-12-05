@@ -2,6 +2,10 @@ Name: aigc-rpc
 ListenOn: 0.0.0.0:9094
 Timeout: 60000
 
+# 对话统一走 aigc-api 的主 Agent（与前端 /chat、/a2a/orchestrate 同一条链路）
+AigcApi:
+  BaseURL: http://localhost:8094
+
 AI:
   DashScope:
     ApiKey: sk-DASHSCOPE_KEY_REDACTED
