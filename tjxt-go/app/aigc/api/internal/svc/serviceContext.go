@@ -339,6 +339,7 @@ func NewServiceContextWithOptions(c config.Config, opt Options) *ServiceContext 
 		MCP:        skill.GetMCPRegistry(),
 		Context:    core.NewRedisContextManager(rdb, 30*time.Minute),
 		Directory:  directory,
+		Redis:      rdb,
 		Persist:    persistFn,
 		ExtraTools: extraTools,
 	})

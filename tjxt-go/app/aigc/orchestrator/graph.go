@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"tjxt/app/aigc/apitools"
 	"tjxt/app/aigc/core"
 
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
+	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
@@ -32,7 +34,14 @@ type interruptPayload struct {
 	Info any
 }
 
+// checkpointStore 在 eino 的 CheckPointStore 基础上增加删除能力（任务完成后清理断点）。
+type checkpointStore interface {
+	compose.CheckPointStore
+	delete(id string)
+}
+
 // memCheckpointStore 进程内 checkpoint 存储（实现 compose.CheckPointStore）。
+// 仅用于未配置 Redis 时的本地回退：进程重启会丢断点。
 type memCheckpointStore struct {
 	mu sync.RWMutex
 	m  map[string][]byte
@@ -62,6 +71,41 @@ func (s *memCheckpointStore) delete(id string) {
 	s.mu.Unlock()
 }
 
+// redisCheckpointStore 基于 Redis 的 checkpoint 存储：多实例共享、进程重启不丢断点。
+type redisCheckpointStore struct {
+	rdb    *redis.Client
+	prefix string
+	ttl    time.Duration
+}
+
+func newRedisCheckpointStore(rdb *redis.Client, ttl time.Duration) *redisCheckpointStore {
+	if ttl <= 0 {
+		ttl = 2 * time.Hour
+	}
+	return &redisCheckpointStore{rdb: rdb, prefix: "aigc:checkpoint:", ttl: ttl}
+}
+
+func (s *redisCheckpointStore) key(id string) string { return s.prefix + id }
+
+func (s *redisCheckpointStore) Get(ctx context.Context, id string) ([]byte, bool, error) {
+	data, err := s.rdb.Get(ctx, s.key(id)).Bytes()
+	if err == redis.Nil {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return data, true, nil
+}
+
+func (s *redisCheckpointStore) Set(ctx context.Context, id string, data []byte) error {
+	return s.rdb.Set(ctx, s.key(id), data, s.ttl).Err()
+}
+
+func (s *redisCheckpointStore) delete(id string) {
+	_ = s.rdb.Del(context.Background(), s.key(id)).Err()
+}
+
 func checkpointID(convID string) string { return "aigc:agent:" + convID }
 
 // buildGraph 编译「补槽/确认门(可中断) → ReAct 执行」的 eino 图。
@@ -77,7 +121,13 @@ func (m *MainAgent) buildGraph(ctx context.Context) error {
 	if err := g.AddEdge("agent", compose.END); err != nil {
 		return err
 	}
-	m.store = newMemCheckpointStore()
+	if m.redis != nil {
+		m.store = newRedisCheckpointStore(m.redis, 2*time.Hour)
+		logx.Infof("[AgentGraph] checkpoint 使用 Redis 持久化（多实例/重启不丢断点）")
+	} else {
+		m.store = newMemCheckpointStore()
+		logx.Infof("[AgentGraph] 未配置 Redis，checkpoint 使用进程内存储")
+	}
 	run, err := g.Compile(ctx, compose.WithCheckPointStore(m.store))
 	if err != nil {
 		return err

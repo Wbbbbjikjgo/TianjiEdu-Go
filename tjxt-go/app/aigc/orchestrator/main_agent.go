@@ -18,6 +18,7 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/flow/agent/react"
 	"github.com/cloudwego/eino/schema"
+	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
@@ -57,6 +58,7 @@ type MainAgentConfig struct {
 	MCP        *skill.MCPRegistry
 	Context    *core.ContextManager
 	Directory  *Directory // Agent 注册中心发现（按 URL 直接调用模块 Agent）
+	Redis      *redis.Client // 断点(checkpoint)持久化；为空则退回进程内存储
 	Persist    func(convId, question, answer string)
 	ExtraTools []tool.BaseTool // 额外工具（如知识库 RAG、Markdown）
 }
@@ -77,7 +79,8 @@ type MainAgent struct {
 	mainReact    *react.Agent
 
 	// eino 编排图（带 checkpoint，可中断/恢复）
-	store    *memCheckpointStore
+	store    checkpointStore
+	redis    *redis.Client
 	runGraph compose.Runnable[*agentInput, *schema.Message]
 	buildErr error
 }
@@ -94,6 +97,7 @@ func NewMainAgent(ctx context.Context, cfg MainAgentConfig) *MainAgent {
 		mcp:          cfg.MCP,
 		ctxmgr:       ctxmgr,
 		dir:          cfg.Directory,
+		redis:        cfg.Redis,
 		Persist:      cfg.Persist,
 		extra:        cfg.ExtraTools,
 		moduleAgents: map[string]*moduleTool{},
