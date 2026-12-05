@@ -82,9 +82,21 @@ func (e *Executor) Execute(ctx context.Context, route Route, args map[string]any
 	}
 
 	var reader io.Reader
-	if body != nil && (route.Method == http.MethodPost || route.Method == http.MethodPut || route.Method == http.MethodPatch) {
-		raw, _ := json.Marshal(body)
-		reader = bytes.NewReader(raw)
+	if route.Method == http.MethodPost || route.Method == http.MethodPut || route.Method == http.MethodPatch {
+		if route.RawBodyParam != "" {
+			v, ok := args[route.RawBodyParam]
+			if !ok || v == nil {
+				return "", fmt.Errorf("缺少请求体参数 %s", route.RawBodyParam)
+			}
+			raw, err := json.Marshal(v)
+			if err != nil {
+				return "", fmt.Errorf("请求体序列化失败: %w", err)
+			}
+			reader = bytes.NewReader(raw)
+		} else if body != nil {
+			raw, _ := json.Marshal(body)
+			reader = bytes.NewReader(raw)
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, route.Method, full, reader)
 	if err != nil {
@@ -152,6 +164,11 @@ func buildRequest(route Route, args map[string]any) (path string, query url.Valu
 		if p.In == "path" || used[p.Name] {
 			continue
 		}
+		if p.Name == route.RawBodyParam {
+			// 顶层数组请求体在 Execute 中单独序列化
+			used[p.Name] = true
+			continue
+		}
 		v, ok := args[p.Name]
 		if !ok || v == nil {
 			continue
@@ -166,7 +183,7 @@ func buildRequest(route Route, args map[string]any) (path string, query url.Valu
 
 	// 未在 schema 中声明的剩余参数：GET 放 query，其余放 body（给模型留出灵活性）
 	for k, v := range args {
-		if used[k] || k == "confirm" || v == nil {
+		if used[k] || k == "confirm" || k == route.RawBodyParam || v == nil {
 			continue
 		}
 		if route.Method == http.MethodGet {

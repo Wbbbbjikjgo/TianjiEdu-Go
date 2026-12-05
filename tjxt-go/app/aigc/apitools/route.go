@@ -27,6 +27,15 @@ type Route struct {
 	Risk     string  `json:"risk"` // read | write | danger
 	Params   []Param `json:"params"`
 	ToolName string  `json:"toolName"`
+	// RawBodyParam 非空时，请求体直接使用该参数的值（顶层 JSON 数组），
+	// 用于后端要求 body 为 [] 的接口（如保存章节、批量保存题目关联）。
+	RawBodyParam string `json:"rawBodyParam,omitempty"`
+}
+
+// withRawBody 标记某个参数作为顶层数组请求体。
+func withRawBody(r Route, param string) Route {
+	r.RawBodyParam = param
+	return r
 }
 
 // ModulePrefix 各后端模块在网关上的路由前缀（对齐 gateway.yaml 的 Services 映射）。
@@ -239,8 +248,8 @@ func Catalog() []Route {
 		newRoute("course", http.MethodGet, "/courses/checkName", "校验课程名是否重复", "read",
 			q("name", "string", "课程名", true, ""), q("id", "integer", "排除的课程ID", false, "")),
 		newRoute("course", http.MethodGet, "/courses/catas/:id", "查询课程目录", "read"),
-		newRoute("course", http.MethodPost, "/courses/catas/save/:id/:step", "保存课程目录（章节+小节）", "write",
-			b("chapters", "array", "章节树（含 sections），元素字段 id/type/name/index/sections", true, "")),
+		withRawBody(newRoute("course", http.MethodPost, "/courses/catas/save/:id/:step", "保存课程目录（章节+小节）", "write",
+			b("chapters", "array", "章节树（含 sections），元素字段 id/type/name/index/sections", true, "")), "chapters"),
 		newRoute("course", http.MethodGet, "/courses/teachers/:id", "查询课程教师", "read"),
 		newRoute("course", http.MethodPost, "/courses/teachers/save", "保存课程教师", "write",
 			b("courseId", "integer", "课程ID", true, ""), b("teacherIds", "array", "教师ID列表", true, "")),
@@ -467,8 +476,8 @@ func Catalog() []Route {
 			b("cateId3", "integer", "三级分类ID", false, ""), b("options", "string", "选项", false, ""),
 			b("answer", "string", "答案", false, ""), b("analysis", "string", "解析", false, "")),
 		newRoute("exam", http.MethodDelete, "/questions/:id", "删除题目", "danger"),
-		newRoute("exam", http.MethodPost, "/question-biz/list", "批量保存题目业务关联", "write",
-			b("items", "array", "元素字段 bizId/questionId", true, "")),
+		withRawBody(newRoute("exam", http.MethodPost, "/question-biz/list", "批量保存题目业务关联", "write",
+			b("items", "array", "元素字段 bizId/questionId", true, "")), "items"),
 		newRoute("exam", http.MethodGet, "/question-biz/biz/list", "查询题目业务关联列表", "read",
 			q("ids", "array", "业务ID列表，逗号分隔", true, "")),
 		newRoute("exam", http.MethodGet, "/question-biz/biz/:id", "按业务ID查询题目关联", "read"),
@@ -593,7 +602,8 @@ func Catalog() []Route {
 			b("fileId", "string", "文件ID", true, ""), b("filename", "string", "文件名", true, ""),
 			b("mediaUrl", "string", "媒资地址", true, ""), b("coverUrl", "string", "封面地址", false, ""),
 			b("duration", "number", "时长(秒)", false, ""), b("requestId", "string", "上传请求ID", false, ""),
-			b("status", "integer", "状态", false, ""), b("size", "integer", "大小(字节)", false, "")),
+			b("status", "integer", "状态", false, ""), b("size", "integer", "大小(字节)", false, ""),
+			b("creater", "integer", "创建人ID", false, "")),
 		newRoute("media", http.MethodGet, "/medias/signature/upload", "获取上传签名", "read"),
 		newRoute("media", http.MethodGet, "/medias/signature/play", "获取播放签名", "read",
 			q("sectionId", "integer", "小节ID", true, "")),

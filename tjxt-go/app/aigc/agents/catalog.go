@@ -31,7 +31,11 @@ func StartAll(reg *apitools.Registry, chatModel model.ToolCallingChatModel, host
 			continue
 		}
 		port++
-		started = append(started, startOne(def, reg, chatModel, host, port, registryURL, heartbeat))
+		st := startOne(def, reg, chatModel, host, port, registryURL, heartbeat)
+		if st == nil {
+			continue
+		}
+		started = append(started, st)
 		urls[def.Key] = fmt.Sprintf("http://%s:%d", host, port)
 	}
 	return started, urls
@@ -44,6 +48,9 @@ func StartOne(reg *apitools.Registry, chatModel model.ToolCallingChatModel, name
 		return nil, "", false
 	}
 	st := startOne(def, reg, chatModel, host, port, registryURL, heartbeat)
+	if st == nil {
+		return nil, "", false
+	}
 	return st, fmt.Sprintf("http://%s:%d", host, port), true
 }
 
@@ -56,6 +63,7 @@ func startOne(def moduleagents.Definition, reg *apitools.Registry, chatModel mod
 	server := NewServer(card, executor, addr)
 	if err := server.Start(); err != nil {
 		logx.Errorf("[A2A] 启动模块 Agent [%s] 失败: %v", def.Key, err)
+		return nil
 	}
 
 	reporter := registry.NewReporter(registryURL, registry.Registration{
