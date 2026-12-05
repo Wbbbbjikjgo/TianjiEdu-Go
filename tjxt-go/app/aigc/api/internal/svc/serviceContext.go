@@ -238,6 +238,10 @@ func NewServiceContextWithOptions(c config.Config, opt Options) *ServiceContext 
 
 	// 知识库作为额外工具交给主 Agent（保留 RAG 能力）
 	var extraTools []tool.BaseTool
+	// 技能脚本执行 + 文件增删改查沙箱工具（技能根目录内），随主 Agent 注册
+	if mgr := skill.GetManager(); mgr != nil {
+		extraTools = append(extraTools, apitools.SkillSandboxTools(mgr.DataDir())...)
+	}
 	if ragPipeline != nil {
 		pipeline := ragPipeline
 		extraTools = append(extraTools, &apitools.FuncTool{

@@ -71,6 +71,14 @@ func InitManager(dataDir string) *Manager {
 // GetManager 获取全局技能管理器
 func GetManager() *Manager { return globalManager }
 
+// DataDir 返回技能根目录（脚本/文件沙箱工具的根路径）。
+func (m *Manager) DataDir() string {
+	if m == nil {
+		return ""
+	}
+	return m.dataDir
+}
+
 // loadFromDisk 扫描skills目录，加载所有包含SKILL.md的子目录
 func (m *Manager) loadFromDisk() {
 	entries, err := os.ReadDir(m.dataDir)

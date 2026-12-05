@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
@@ -178,6 +182,303 @@ func ChartTool() *FuncTool {
 			}, nil
 		},
 	}
+}
+
+// ===== 技能沙箱工具：脚本执行 + 文件增删改查 =====
+//
+// 技能目录里除了 SKILL.md，还可能有 scripts/、assets/、references/ 等文件。
+// 只把 SKILL.md 内容塞给模型是不够的：模型还需要真正「运行脚本」「读写文件」。
+// 这里以技能根目录为沙箱，提供受路径约束的一组工具，随主 Agent 一起注册
+// （在 MainAgent.build 中通过 tools = append(tools, m.extra...) 加入）。
+
+// SkillSandboxTools 返回绑定到技能根目录的脚本/文件工具集。
+func SkillSandboxTools(baseDir string) []tool.BaseTool {
+	if strings.TrimSpace(baseDir) == "" {
+		baseDir = "app/aigc/skills"
+	}
+	sb, _ := newSkillSandbox(baseDir)
+	if sb == nil {
+		return nil
+	}
+	return []tool.BaseTool{
+		sb.listTool(),
+		sb.readTool(),
+		sb.writeTool(),
+		sb.deleteTool(),
+		sb.mkdirTool(),
+		sb.runScriptTool(),
+	}
+}
+
+type skillSandbox struct {
+	root string
+}
+
+func newSkillSandbox(baseDir string) (*skillSandbox, error) {
+	abs, err := filepath.Abs(baseDir)
+	if err != nil {
+		return nil, err
+	}
+	return &skillSandbox{root: filepath.Clean(abs)}, nil
+}
+
+// resolve 把相对路径解析到沙箱内，越界直接拒绝（防止 ../ 或绝对路径逃逸）。
+func (s *skillSandbox) resolve(rel string) (string, error) {
+	rel = strings.TrimSpace(rel)
+	if rel == "" {
+		return "", fmt.Errorf("路径不能为空")
+	}
+	if filepath.IsAbs(rel) {
+		return "", fmt.Errorf("只允许技能目录内的相对路径")
+	}
+	full := filepath.Clean(filepath.Join(s.root, filepath.FromSlash(rel)))
+	rootWithSep := s.root + string(os.PathSeparator)
+	if full != s.root && !strings.HasPrefix(full, rootWithSep) {
+		return "", fmt.Errorf("路径越界: %s", rel)
+	}
+	return full, nil
+}
+
+func (s *skillSandbox) listTool() *FuncTool {
+	return &FuncTool{
+		Name: "skill_list_files",
+		Desc: "列出技能目录内的文件。path 缺省为技能根目录；只返回相对路径，便于后续 read/write/run_skill_script。",
+		Params: map[string]*schema.ParameterInfo{
+			"path": {Type: schema.String, Desc: "技能目录内的相对路径，缺省为根目录"},
+		},
+		Run: func(ctx context.Context, args map[string]any) (any, error) {
+			rel, _ := args["path"].(string)
+			if rel == "" {
+				rel = "."
+			}
+			dir, err := s.resolve(rel)
+			if err != nil {
+				return nil, err
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]map[string]any, 0, len(entries))
+			for _, e := range entries {
+				info, _ := e.Info()
+				item := map[string]any{"name": e.Name(), "dir": e.IsDir()}
+				if info != nil {
+					item["size"] = info.Size()
+					item["modified"] = info.ModTime().Format(time.RFC3339)
+				}
+				out = append(out, item)
+			}
+			return map[string]any{"path": rel, "total": len(out), "files": out}, nil
+		},
+	}
+}
+
+func (s *skillSandbox) readTool() *FuncTool {
+	return &FuncTool{
+		Name: "skill_read_file",
+		Desc: "读取技能目录内的文本文件内容（脚本、说明、配置等）。",
+		Params: map[string]*schema.ParameterInfo{
+			"path": {Type: schema.String, Desc: "技能目录内的相对文件路径", Required: true},
+		},
+		Run: func(ctx context.Context, args map[string]any) (any, error) {
+			rel, _ := args["path"].(string)
+			full, err := s.resolve(rel)
+			if err != nil {
+				return nil, err
+			}
+			data, err := os.ReadFile(full)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"path": rel, "size": len(data), "content": string(data)}, nil
+		},
+	}
+}
+
+func (s *skillSandbox) writeTool() *FuncTool {
+	return &FuncTool{
+		Name: "skill_write_file",
+		Desc: "在技能目录内创建/覆盖/追加文本文件（可用于生成脚本或写入中间结果）。",
+		Params: map[string]*schema.ParameterInfo{
+			"path":    {Type: schema.String, Desc: "技能目录内的相对文件路径", Required: true},
+			"content": {Type: schema.String, Desc: "写入的文本内容", Required: true},
+			"append":  {Type: schema.Boolean, Desc: "true=追加，false/缺省=覆盖"},
+		},
+		Run: func(ctx context.Context, args map[string]any) (any, error) {
+			rel, _ := args["path"].(string)
+			content, _ := args["content"].(string)
+			appendMode := false
+			if b, ok := args["append"].(bool); ok {
+				appendMode = b
+			}
+			full, err := s.resolve(rel)
+			if err != nil {
+				return nil, err
+			}
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				return nil, err
+			}
+			flag := os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+			if appendMode {
+				flag = os.O_CREATE | os.O_WRONLY | os.O_APPEND
+			}
+			f, err := os.OpenFile(full, flag, 0o644)
+			if err != nil {
+				return nil, err
+			}
+			defer f.Close()
+			n, err := f.WriteString(content)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"path": rel, "bytesWritten": n, "append": appendMode}, nil
+		},
+	}
+}
+
+func (s *skillSandbox) deleteTool() *FuncTool {
+	return &FuncTool{
+		Name: "skill_delete_file",
+		Desc: "删除技能目录内的文件（危险操作，目录不会被递归删除）。",
+		Params: map[string]*schema.ParameterInfo{
+			"path": {Type: schema.String, Desc: "技能目录内的相对文件路径", Required: true},
+		},
+		Run: func(ctx context.Context, args map[string]any) (any, error) {
+			rel, _ := args["path"].(string)
+			full, err := s.resolve(rel)
+			if err != nil {
+				return nil, err
+			}
+			info, err := os.Stat(full)
+			if err != nil {
+				return nil, err
+			}
+			if info.IsDir() {
+				return nil, fmt.Errorf("不能删除目录: %s", rel)
+			}
+			if err := os.Remove(full); err != nil {
+				return nil, err
+			}
+			return map[string]any{"path": rel, "deleted": true}, nil
+		},
+	}
+}
+
+func (s *skillSandbox) mkdirTool() *FuncTool {
+	return &FuncTool{
+		Name: "skill_make_dir",
+		Desc: "在技能目录内创建目录。",
+		Params: map[string]*schema.ParameterInfo{
+			"path": {Type: schema.String, Desc: "技能目录内的相对目录路径", Required: true},
+		},
+		Run: func(ctx context.Context, args map[string]any) (any, error) {
+			rel, _ := args["path"].(string)
+			full, err := s.resolve(rel)
+			if err != nil {
+				return nil, err
+			}
+			if err := os.MkdirAll(full, 0o755); err != nil {
+				return nil, err
+			}
+			return map[string]any{"path": rel, "created": true}, nil
+		},
+	}
+}
+
+func (s *skillSandbox) runScriptTool() *FuncTool {
+	return &FuncTool{
+		Name: "run_skill_script",
+		Desc: "执行技能目录内的脚本（.sh/.ps1/.bat/.cmd/.py/.js/.go 自动选择解释器，其他按可执行文件运行），返回 stdout/stderr 与退出码。工作目录为脚本所在目录。",
+		Params: map[string]*schema.ParameterInfo{
+			"path":    {Type: schema.String, Desc: "技能目录内的脚本相对路径，如 scripts/setup-opencli.sh", Required: true},
+			"args":    {Type: schema.Array, Desc: "命令行参数列表", ElemInfo: &schema.ParameterInfo{Type: schema.String}},
+			"timeout": {Type: schema.Integer, Desc: "超时秒数，默认 60，最大 300"},
+		},
+		Run: func(ctx context.Context, args map[string]any) (any, error) {
+			rel, _ := args["path"].(string)
+			full, err := s.resolve(rel)
+			if err != nil {
+				return nil, err
+			}
+			if info, err := os.Stat(full); err != nil || info.IsDir() {
+				return nil, fmt.Errorf("脚本不存在: %s", rel)
+			}
+			var cmdArgs []string
+			if raw, ok := args["args"]; ok {
+				cmdArgs = strList(raw)
+			}
+			timeout := 60
+			if n, ok := toInt(args["timeout"]); ok && n > 0 {
+				timeout = n
+			}
+			if timeout > 300 {
+				timeout = 300
+			}
+			runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+			defer cancel()
+
+			name, argv := scriptCommand(full, cmdArgs)
+			cmd := exec.CommandContext(runCtx, name, argv...)
+			cmd.Dir = filepath.Dir(full)
+			out, err := cmd.CombinedOutput()
+			exitCode := 0
+			if err != nil {
+				if ee, ok := err.(*exec.ExitError); ok {
+					exitCode = ee.ExitCode()
+				} else {
+					exitCode = -1
+				}
+			}
+			res := map[string]any{
+				"path":     rel,
+				"command":  append([]string{name}, argv...),
+				"output":   string(out),
+				"exitCode": exitCode,
+				"success":  err == nil,
+			}
+			if runCtx.Err() == context.DeadlineExceeded {
+				res["timeout"] = true
+				res["success"] = false
+			}
+			return res, nil
+		},
+	}
+}
+
+// scriptCommand 根据扩展名选择解释器。
+func scriptCommand(path string, args []string) (string, []string) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".sh":
+		return "bash", append([]string{path}, args...)
+	case ".ps1":
+		return "powershell", append([]string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path}, args...)
+	case ".bat", ".cmd":
+		return "cmd", append([]string{"/C", path}, args...)
+	case ".py":
+		return "python", append([]string{path}, args...)
+	case ".js", ".mjs", ".cjs":
+		return "node", append([]string{path}, args...)
+	case ".go":
+		return "go", append([]string{"run", path}, args...)
+	default:
+		return path, args
+	}
+}
+
+func toInt(v any) (int, bool) {
+	switch t := v.(type) {
+	case int:
+		return t, true
+	case int64:
+		return int(t), true
+	case float64:
+		return int(t), true
+	case json.Number:
+		n, err := t.Int64()
+		return int(n), err == nil
+	}
+	return 0, false
 }
 
 func buildECharts(chartType, title string, labels []string, values []float64) map[string]any {

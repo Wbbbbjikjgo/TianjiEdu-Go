@@ -3,6 +3,7 @@ package skill
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"tjxt/app/aigc/apitools"
 
@@ -20,7 +21,10 @@ func SkillAdminTools(m *Manager) []tool.BaseTool {
 				skills := m.List()
 				out := make([]map[string]string, 0, len(skills))
 				for _, s := range skills {
-					out = append(out, map[string]string{"name": s.Name, "description": s.Description})
+					out = append(out, map[string]string{
+						"name": s.Name, "description": s.Description,
+						"scripts": strings.Join(s.Scripts, ","),
+					})
 				}
 				return map[string]any{"total": len(out), "skills": out}, nil
 			},
@@ -73,7 +77,11 @@ func SkillTools(m *Manager) []tool.BaseTool {
 				if !ok {
 					return nil, fmt.Errorf("技能不存在: %s", name)
 				}
-				return map[string]any{"name": s.Name, "description": s.Description, "content": s.Content, "files": s.Files}, nil
+				return map[string]any{
+					"name": s.Name, "description": s.Description, "content": s.Content,
+					"dirPath": s.DirPath, "files": s.Files, "scripts": s.Scripts,
+					"hint": "如需运行脚本，用 run_skill_script(path=\"scripts/xxx\")；读写文件用 skill_read_file/skill_write_file，路径为技能目录内相对路径。",
+				}, nil
 			},
 		},
 	}
